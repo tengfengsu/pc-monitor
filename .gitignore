@@ -1,0 +1,22 @@
+# Build outputs & runtime data
+bin/
+obj/
+data/
+state/
+*.exe
+*.pdb
+*.log
+
+# Local overrides & secrets
+*.local.*
+.env
+.env.*
+secrets*.json
+credentials*.json
+
+# OS & editor temp files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+~$*

@@ -1,0 +1,2544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>本机健康看板</title>
+<style>
+  /* Operate-mode Design System
+     Uses --pm-* variables so it never collides with Orca host :root tokens */
+  :root {
+    --pm-bg: #f6f8fa;
+    --pm-surface: #ffffff;
+    --pm-surface-subtle: #eff3f8;
+    --pm-border: #dde3ec;
+    --pm-border-strong: #c5cfdc;
+    --pm-text: #0f172a;
+    --pm-text-secondary: #475569;
+    --pm-text-muted: #64748b;
+    --pm-track: #e9eef5;
+    --pm-bar-neutral: #334155;
+    --pm-primary: #2563eb;
+    --pm-primary-soft: rgba(37, 99, 235, 0.10);
+    --pm-ok: #059669;
+    --pm-ok-soft: rgba(5, 150, 105, 0.11);
+    --pm-warn: #d97706;
+    --pm-warn-soft: rgba(217, 119, 6, 0.13);
+    --pm-crit: #dc2626;
+    --pm-crit-soft: rgba(220, 38, 38, 0.13);
+    --pm-chart-commit: #2563eb;
+    --pm-chart-ram: #0284c7;
+    --pm-chart-cpu: #059669;
+    --pm-chart-vram: #d97706;
+    --pm-font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --pm-scrim: rgba(15, 23, 42, 0.54);
+    --pm-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --pm-tooltip-bg: #0f172a;
+    --pm-tooltip-text: #f8fafc;
+    --pm-tooltip-muted: #cbd5e1;
+  }
+
+  html[data-theme="dark"] {
+    --pm-bg: #09090b;
+    --pm-surface: #121215;
+    --pm-surface-subtle: #1c1c21;
+    --pm-border: #27272a;
+    --pm-border-strong: #3f3f46;
+    --pm-text: #fafafa;
+    --pm-text-secondary: #a1a1aa;
+    --pm-text-muted: #8b8b96;
+    --pm-track: #222227;
+    --pm-bar-neutral: #d4d4d8;
+    --pm-primary: #3b82f6;
+    --pm-primary-soft: rgba(59, 130, 246, 0.15);
+    --pm-ok: #10b981;
+    --pm-ok-soft: rgba(16, 185, 129, 0.15);
+    --pm-warn: #f59e0b;
+    --pm-warn-soft: rgba(245, 158, 11, 0.16);
+    --pm-crit: #ef4444;
+    --pm-crit-soft: rgba(239, 68, 68, 0.18);
+    --pm-chart-commit: #60a5fa;
+    --pm-chart-ram: #38bdf8;
+    --pm-chart-cpu: #34d399;
+    --pm-chart-vram: #f59e0b;
+    --pm-scrim: rgba(0, 0, 0, 0.72);
+    --pm-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    --pm-tooltip-bg: #18181b;
+    --pm-tooltip-text: #fafafa;
+    --pm-tooltip-muted: #d4d4d8;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--pm-bg);
+    color: var(--pm-text);
+    padding: 28px 24px 48px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; }
+
+  /* Non-blocking Inline Notice Banner (replaces native alert in static preview) */
+  .inline-notice {
+    display: none;
+    align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; margin-bottom: 16px; border-radius: 10px;
+    background: var(--pm-warn-soft); border: 1px solid rgba(217, 119, 6, 0.38);
+    color: var(--pm-text); font-size: 12.5px; line-height: 1.5;
+  }
+  .inline-notice.show { display: flex; }
+  .inline-notice-text { flex: 1; min-width: 0; }
+  .inline-notice-close {
+    width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--pm-border);
+    background: var(--pm-surface); color: var(--pm-text-secondary); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0;
+  }
+  .inline-notice-close:hover { color: var(--pm-text); border-color: var(--pm-border-strong); }
+
+  /* Active Pending Alert Banner (Hidden completely when 0 pending alerts) */
+  .alert-banner {
+    display: none;
+    align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 18px; margin-bottom: 18px; border-radius: 12px;
+    background: var(--pm-warn-soft); border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .alert-banner.crit { background: var(--pm-crit-soft); border-color: rgba(239, 68, 68, 0.4); }
+  .alert-banner.show { display: flex; flex-wrap: wrap; }
+  .alert-banner-title { font-size: 14px; font-weight: 600; }
+  .alert-banner-sub { font-size: 12.5px; color: var(--pm-text-secondary); margin-top: 2px; }
+
+  /* Layer 1: Hero Verdict Header */
+  .hero {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 16px; margin-bottom: 22px;
+  }
+  .verdict-row { display: flex; align-items: center; gap: 10px; }
+  .status-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--pm-ok);
+    box-shadow: 0 0 0 4px var(--pm-ok-soft); flex-shrink: 0;
+  }
+  .status-dot.warn { background: var(--pm-warn); box-shadow: 0 0 0 4px var(--pm-warn-soft); }
+  .status-dot.crit { background: var(--pm-crit); box-shadow: 0 0 0 4px var(--pm-crit-soft); }
+  .verdict-title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  .verdict-sub {
+    font-size: 13px; color: var(--pm-text-secondary); margin-top: 4px; padding-left: 20px;
+  }
+
+  .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 500; text-decoration: none; cursor: pointer;
+    background: var(--pm-surface); color: var(--pm-text-secondary);
+    border: 1px solid var(--pm-border); box-shadow: var(--pm-shadow);
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .pill-btn:hover { border-color: var(--pm-border-strong); color: var(--pm-text); }
+  .pill-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pill-btn.active-mute {
+    background: var(--pm-warn-soft); color: var(--pm-warn); border-color: rgba(245,158,11,0.35);
+  }
+  .pill-btn.tune-hint {
+    border-color: rgba(37, 99, 235, 0.35); color: var(--pm-primary);
+  }
+  .pill-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.75; }
+
+  /* Layer 2: Asymmetric Focus Bento (1 Primary + 2x2 Quiet Secondary) */
+  .bento-top {
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; margin-bottom: 16px;
+  }
+  @media (max-width: 780px) { .bento-top { grid-template-columns: minmax(0, 1fr); } }
+
+  .card {
+    background: var(--pm-surface); border: 1px solid var(--pm-border);
+    border-radius: 12px; box-shadow: var(--pm-shadow);
+  }
+
+  .primary-card {
+    padding: 20px 22px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .eyebrow {
+    font-size: 12.5px; font-weight: 500; color: var(--pm-text-secondary);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .status-chip {
+    font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+    background: var(--pm-ok-soft); color: var(--pm-ok);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .status-chip.warn { background: var(--pm-warn-soft); color: var(--pm-warn); }
+  .status-chip.crit { background: var(--pm-crit-soft); color: var(--pm-crit); }
+
+  .hero-num-row {
+    display: flex; align-items: baseline; gap: 10px; margin: 12px 0 14px;
+  }
+  .hero-num { font-size: 38px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .hero-unit { font-size: 13.5px; color: var(--pm-text-secondary); }
+
+  .gauge-wrap { position: relative; padding-top: 6px; margin-bottom: 8px; }
+  .gauge-track {
+    height: 10px; border-radius: 999px; background: var(--pm-track); overflow: hidden;
+  }
+  .gauge-fill {
+    height: 100%; border-radius: 999px; background: var(--pm-primary);
+    transition: width 0.3s ease;
+  }
+  .gauge-marker {
+    position: absolute; top: 2px; bottom: -2px; width: 2px;
+    background: var(--pm-crit); opacity: 0.65; border-radius: 1px;
+  }
+  .gauge-captions {
+    display: flex; justify-content: space-between; font-size: 11.5px; color: var(--pm-text-muted);
+  }
+
+  .secondary-grid {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-width: 0;
+  }
+  .mini-card {
+    padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .mini-card.interactive {
+    cursor: pointer; transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+  }
+  .mini-card.interactive:hover {
+    border-color: var(--pm-primary);
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+  }
+  .mini-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .clean-pill {
+    display: none; align-items: center; gap: 2px;
+    font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    background: var(--pm-primary-soft); color: var(--pm-primary); white-space: nowrap;
+  }
+  .clean-pill.show { display: inline-flex; }
+
+  /* Interactive C-Drive Cleanup Modal Sheet */
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 100;
+    background: var(--pm-scrim);
+    align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-sheet {
+    width: 100%; max-width: 640px; max-height: 86vh;
+    background: var(--pm-surface); border: 1px solid var(--pm-border);
+    border-radius: 16px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.22);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    padding: 18px 22px 14px; border-bottom: 1px solid var(--pm-border);
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  }
+  .modal-title { font-size: 16px; font-weight: 700; }
+  .modal-sub { font-size: 12px; color: var(--pm-text-secondary); margin-top: 2px; }
+  .modal-head-btns { display: flex; align-items: center; gap: 8px; }
+  .icon-close {
+    width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--pm-border);
+    background: transparent; color: var(--pm-text-secondary); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 15px;
+  }
+  .icon-close:hover { background: var(--pm-surface-subtle); color: var(--pm-text); }
+
+  .modal-bar {
+    padding: 8px 22px; background: var(--pm-surface-subtle); border-bottom: 1px solid var(--pm-border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px;
+  }
+  .link-btns { display: flex; gap: 12px; }
+  .text-btn {
+    border: none; background: none; color: var(--pm-text-secondary); font-size: 12px;
+    font-weight: 500; cursor: pointer; padding: 0; font-family: inherit;
+  }
+  .text-btn:hover, .text-btn.active { color: var(--pm-primary); font-weight: 600; }
+
+  .modal-feedback {
+    display: none; margin: 10px 22px 0; padding: 10px 14px; border-radius: 9px;
+    font-size: 12.5px; font-weight: 500;
+  }
+  .modal-feedback.ok {
+    display: block; background: var(--pm-ok-soft); color: var(--pm-ok);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+  }
+  .modal-feedback.warn {
+    display: block; background: var(--pm-warn-soft); color: var(--pm-warn);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .modal-body { padding: 12px 22px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .clean-item {
+    display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px;
+    border: 1px solid var(--pm-border); border-radius: 10px; cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .clean-item:hover { border-color: var(--pm-border-strong); }
+  .clean-item.checked {
+    border-color: rgba(37, 99, 235, 0.45); background: var(--pm-primary-soft);
+  }
+  .clean-cb {
+    width: 17px; height: 17px; margin-top: 2px; accent-color: var(--pm-primary);
+    cursor: pointer; flex-shrink: 0;
+  }
+  .clean-main { flex: 1; min-width: 0; }
+  .clean-row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .clean-name { font-size: 13.5px; font-weight: 600; color: var(--pm-text); }
+  .clean-tag {
+    font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 5px;
+    background: var(--pm-ok-soft); color: var(--pm-ok);
+  }
+  .clean-tag.opt { background: var(--pm-surface-subtle); color: var(--pm-text-secondary); }
+  .clean-note { font-size: 12px; color: var(--pm-text-secondary); margin-top: 3px; }
+  .clean-path { font-size: 11px; color: var(--pm-text-muted); font-family: var(--pm-font-mono); margin-top: 2px; overflow-wrap: anywhere; word-break: break-word; }
+  .clean-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+  .clean-size { font-family: var(--pm-font-mono); font-size: 14px; font-weight: 700; color: var(--pm-text); }
+  .open-dir-link {
+    font-size: 11.5px; color: var(--pm-text-secondary); text-decoration: none;
+    padding: 2px 7px; border-radius: 5px; border: 1px solid var(--pm-border);
+    background: var(--pm-surface);
+  }
+  .open-dir-link:hover { color: var(--pm-primary); border-color: var(--pm-primary); }
+
+  .protect-box {
+    margin-top: 6px; padding: 10px 12px; border-radius: 8px;
+    background: var(--pm-surface-subtle); font-size: 11.5px; color: var(--pm-text-secondary);
+    line-height: 1.65;
+  }
+
+  .modal-foot {
+    padding: 14px 22px; border-top: 1px solid var(--pm-border); background: var(--pm-surface);
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .sel-summary { font-size: 13px; color: var(--pm-text-secondary); }
+  .sel-summary strong { color: var(--pm-text); font-size: 15px; }
+  .primary-action-btn {
+    height: 36px; padding: 0 18px; border-radius: 9px; border: none;
+    background: var(--pm-primary); color: #ffffff; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: opacity 0.15s; font-family: inherit;
+  }
+  .primary-action-btn:hover { opacity: 0.92; }
+  .primary-action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .primary-action-btn.compact { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
+
+  .tune-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tune-meta-time { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--pm-text-muted); }
+  .tune-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 14px; border: 1px solid var(--pm-border); border-radius: 10px;
+    background: var(--pm-surface); transition: border-color 0.12s;
+  }
+  .tune-item:hover { border-color: var(--pm-border-strong); }
+  .tune-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .tune-select {
+    height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--pm-border); background: var(--pm-surface); color: var(--pm-text);
+    font-size: 12.5px; font-family: inherit; cursor: pointer; max-width: 185px;
+  }
+  .tune-select:focus { outline: none; border-color: var(--pm-primary); }
+  .tune-select:disabled { opacity: 0.5; cursor: not-allowed; }
+  .tune-switch {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 4px 6px; border: none; border-radius: 10px;
+    background: transparent; cursor: pointer; font-family: inherit;
+    transition: opacity 0.15s;
+  }
+  .tune-switch:focus { outline: none; }
+  .tune-switch:focus-visible {
+    outline: 2px solid var(--pm-text); outline-offset: 2px;
+  }
+  .tune-switch:disabled { opacity: 0.45; cursor: not-allowed; }
+  .tune-switch-label {
+    font-size: 13px; font-weight: 500; min-width: 16px; text-align: right;
+    color: var(--pm-text-secondary); line-height: 1;
+    transition: color 0.16s;
+  }
+  .tune-switch[aria-checked="true"] .tune-switch-label {
+    color: var(--pm-text);
+  }
+  .tune-switch-track {
+    position: relative; width: 40px; height: 20px; border-radius: 999px;
+    background: var(--pm-surface); border: 1.5px solid var(--pm-border-strong);
+    flex-shrink: 0; transition: background-color 0.16s, border-color 0.16s;
+  }
+  html[data-theme="dark"] .tune-switch-track {
+    background: var(--pm-surface-subtle);
+  }
+  .tune-switch-thumb {
+    position: absolute; top: 50%; left: 2.5px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--pm-text-muted);
+    transform: translateY(-50%);
+    transition: transform 0.16s ease, background-color 0.16s;
+  }
+  html[data-theme="dark"] .tune-switch-thumb {
+    background: var(--pm-text-secondary);
+  }
+  .tune-switch:hover:not(:disabled) .tune-switch-track {
+    border-color: var(--pm-text-muted);
+  }
+  .tune-switch:hover:not(:disabled) .tune-switch-thumb {
+    transform: translateY(-50%) scale(1.08);
+  }
+  .tune-switch[aria-checked="true"] .tune-switch-track {
+    background: var(--pm-primary); border-color: var(--pm-primary);
+  }
+  .tune-switch[aria-checked="true"] .tune-switch-thumb {
+    background: #ffffff; transform: translate(20px, -50%);
+  }
+  .tune-switch[aria-checked="true"]:hover:not(:disabled) .tune-switch-track {
+    border-color: var(--pm-primary); filter: brightness(1.06);
+  }
+  .tune-switch[aria-checked="true"]:hover:not(:disabled) .tune-switch-thumb {
+    transform: translate(20px, -50%) scale(1.08);
+  }
+  @media (max-width: 520px) {
+    .tune-item { flex-wrap: wrap; align-items: flex-start; }
+    .tune-control { width: 100%; justify-content: flex-end; }
+    .tune-select { max-width: 100%; width: 100%; }
+  }
+  .mini-label { font-size: 12px; color: var(--pm-text-secondary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-val { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
+  .mini-track { height: 4px; border-radius: 999px; background: var(--pm-track); overflow: hidden; margin-bottom: 6px; }
+  .mini-fill { height: 100%; border-radius: 999px; background: var(--pm-bar-neutral); transition: width 0.3s; }
+  .mini-sub { font-size: 11.5px; color: var(--pm-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Layer 3: Single-Focus Smooth Area Chart */
+  .chart-card { padding: 18px 20px; margin-bottom: 16px; position: relative; }
+  .chart-header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px;
+  }
+  .seg-group {
+    display: inline-flex; padding: 3px; border-radius: 8px;
+    background: var(--pm-surface-subtle); gap: 2px;
+  }
+  .seg-btn {
+    border: none; background: transparent; color: var(--pm-text-secondary);
+    padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all 0.12s; font-family: inherit;
+  }
+  .seg-btn:hover { color: var(--pm-text); }
+  .seg-btn.active {
+    background: var(--pm-surface); color: var(--pm-text); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  .canvas-box { position: relative; width: 100%; height: 220px; }
+  canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .floating-tip {
+    display: none; position: absolute; pointer-events: none; z-index: 10;
+    background: var(--pm-tooltip-bg); color: var(--pm-tooltip-text);
+    border: 1px solid var(--pm-border-strong);
+    padding: 8px 11px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.28); max-width: 260px;
+  }
+  .tip-time { color: var(--pm-tooltip-muted); font-variant-numeric: tabular-nums; font-size: 11px; margin-bottom: 2px; }
+  .tip-val { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .tip-procs { font-size: 11.5px; color: var(--pm-tooltip-muted); border-top: 1px solid rgba(255,255,255,0.14); padding-top: 4px; }
+
+  .bottom-grid {
+    display: grid; grid-template-columns: 1.15fr 1fr; margin-bottom: 18px; overflow: hidden;
+  }
+  .sec-pane { padding: 18px 20px; min-width: 0; }
+  .sec-pane + .sec-pane { border-left: 1px solid var(--pm-border); }
+  @media (max-width: 780px) {
+    .bottom-grid { grid-template-columns: 1fr; }
+    .sec-pane + .sec-pane { border-left: none; border-top: 1px solid var(--pm-border); }
+  }
+  .sec-head {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;
+  }
+  .sec-title { font-size: 13.5px; font-weight: 600; }
+  .sec-meta { font-size: 12px; color: var(--pm-text-muted); }
+
+  .proc-list { display: flex; flex-direction: column; gap: 11px; }
+  .proc-row { display: flex; flex-direction: column; gap: 4px; }
+  .proc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+  .proc-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proc-name { font-weight: 600; color: var(--pm-text); }
+  .proc-raw { font-family: var(--pm-font-mono); font-weight: 400; font-size: 11.5px; color: var(--pm-text-muted); margin-left: 6px; }
+  .proc-gb { font-family: var(--pm-font-mono); font-weight: 600; font-size: 13px; flex-shrink: 0; }
+  .proc-bar-bg { height: 5px; border-radius: 999px; background: var(--pm-track); overflow: hidden; }
+  .proc-bar-fill { height: 100%; border-radius: 999px; background: var(--pm-primary); opacity: 0.82; }
+
+  .calm-empty {
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+    padding: 14px 2px; border-top: 1px solid var(--pm-border);
+    gap: 4px;
+  }
+  .calm-empty-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .calm-empty-sub { font-size: 12px; color: var(--pm-text-secondary); padding-left: 22px; }
+
+  .feed-list-wrap { position: relative; }
+  .feed-list-wrap.has-bottom-fade {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent 100%);
+  }
+  .feed-list { display: flex; flex-direction: column; gap: 10px; max-height: 220px; overflow-y: auto; }
+
+  .vram-readonly-item {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    padding: 11px 14px; border: 1px solid var(--pm-border); border-radius: 10px;
+    background: var(--pm-surface-subtle);
+  }
+  .vram-raw { font-family: var(--pm-font-mono); font-size: 11.5px; color: var(--pm-text-muted); margin-top: 2px; }
+  .vram-mb { font-family: var(--pm-font-mono); font-size: 13.5px; font-weight: 700; color: var(--pm-text); white-space: nowrap; }
+  .vram-src { font-family: var(--pm-font-mono); font-size: 10.5px; color: var(--pm-text-muted); }
+  .feed-item {
+    display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px;
+    padding-bottom: 9px; border-bottom: 1px solid var(--pm-border);
+  }
+  .feed-item:last-child { border-bottom: none; padding-bottom: 0; }
+  .feed-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; background: var(--pm-text-muted); }
+  .feed-dot.heal { background: var(--pm-primary); }
+  .feed-dot.warn { background: var(--pm-warn); }
+  .feed-dot.critical { background: var(--pm-crit); }
+  .feed-dot.action { background: var(--pm-ok); }
+  .feed-title { font-weight: 600; color: var(--pm-text); }
+  .feed-time { font-size: 11.5px; color: var(--pm-text-muted); margin-left: 6px; font-weight: 400; }
+  .feed-desc { font-size: 12px; color: var(--pm-text-secondary); margin-top: 1px; }
+
+  /* Progressive Disclosure Footer Drawer */
+  details.help-drawer {
+    font-size: 12px; color: var(--pm-text-muted);
+    border-top: 1px solid var(--pm-border); padding-top: 14px;
+  }
+  details.help-drawer summary {
+    cursor: pointer; user-select: none; font-weight: 500; color: var(--pm-text-secondary);
+    list-style: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  details.help-drawer summary::-webkit-details-marker { display: none; }
+  .help-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px 18px; margin-top: 12px; padding: 12px 0 0;
+    border-top: 1px solid var(--pm-border);
+    color: var(--pm-text-secondary);
+  }
+  code {
+    font-family: var(--pm-font-mono); font-size: 11.5px;
+    padding: 1px 5px; border-radius: 4px; background: var(--pm-surface-subtle); color: var(--pm-text);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div id="pendingBanner" class="alert-banner">
+    <div>
+      <div id="pendingTitle" class="alert-banner-title"></div>
+      <div id="pendingSub" class="alert-banner-sub"></div>
+    </div>
+    <div id="pendingHint" style="font-size:12px;color:var(--pm-text-secondary)">可在桌面通知快捷按钮立即处置</div>
+  </div>
+
+  <!-- Inline non-blocking notice banner (static preview guidance) -->
+  <div id="inlineNotice" class="inline-notice" role="status" aria-live="polite">
+    <span id="inlineNoticeText" class="inline-notice-text"></span>
+    <button id="inlineNoticeClose" class="inline-notice-close" type="button" aria-label="关闭提示">✕</button>
+  </div>
+
+  <!-- Layer 1: 0.5-Second Hero Verdict -->
+  <header class="hero">
+    <div>
+      <div class="verdict-row">
+        <span id="heroDot" class="status-dot"></span>
+        <h1 id="heroTitle" class="verdict-title">正在读取本机状态...</h1>
+      </div>
+      <p id="heroSub" class="verdict-sub">等待本地采样分片加载</p>
+    </div>
+    <div class="actions">
+      <button id="refreshNowBtn" class="pill-btn" type="button" title="立即触发一次内核采样并刷新">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>立即刷新</span>
+      </button>
+      <button id="muteBtn" class="pill-btn" type="button">
+        <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <span id="muteBtnText">免打扰 1h</span>
+      </button>
+      <button id="tuneBtn" class="pill-btn" type="button" title="免 UAC 系统性能调优与一键快照回滚">
+        <svg viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/></svg>
+        <span id="tuneBtnText">性能调优</span>
+      </button>
+      <button id="themeBtn" class="pill-btn" type="button" aria-label="切换明暗主题">
+        <svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Layer 2: Asymmetric Focus Bento (Primary Commit + 2x2 Secondary) -->
+  <section class="bento-top">
+    <div class="card primary-card">
+      <div class="eyebrow">
+        <span>虚拟内存授信额度（Commit · 防闪退核心指标）</span>
+        <span id="commitChip" class="status-chip">安全</span>
+      </div>
+      <div class="hero-num-row">
+        <span id="commitPct" class="hero-num">--%</span>
+        <span id="commitDetail" class="hero-unit">-- / -- GB</span>
+      </div>
+      <div>
+        <div class="gauge-wrap">
+          <div class="gauge-track"><div id="commitFill" class="gauge-fill" style="width:0%"></div></div>
+          <div id="commitWarnMarker" class="gauge-marker" style="left:82%" title="82% 告警线"></div>
+        </div>
+        <div class="gauge-captions">
+          <span id="commitBufferText">距离 82% 警戒线还有 -- GB 余量</span>
+          <span>警戒 <span id="commitWarnPctText">82</span>% · 上限 <span id="commitLimText">--</span>G</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="secondary-grid">
+      <div class="card mini-card">
+        <span class="mini-label">物理内存</span>
+        <div id="ramVal" class="mini-val">--%</div>
+        <div class="mini-track"><div id="ramFill" class="mini-fill" style="width:0%"></div></div>
+        <span id="ramSub" class="mini-sub">-- / -- GB</span>
+      </div>
+      <div class="card mini-card">
+        <span id="cpuLabel" class="mini-label">处理器</span>
+        <div id="cpuVal" class="mini-val">--%</div>
+        <div class="mini-track"><div id="cpuFill" class="mini-fill" style="width:0%"></div></div>
+        <span id="cpuSub" class="mini-sub">常规负载</span>
+      </div>
+      <div id="vramCard" class="card mini-card interactive" title="点击按需透视显存占用与无损重置后台渲染子进程">
+        <div class="mini-head">
+          <span id="vramLabel" class="mini-label">显卡显存</span>
+          <span class="clean-pill show">显存透视 ›</span>
+        </div>
+        <div id="vramVal" class="mini-val">--%</div>
+        <div class="mini-track"><div id="vramFill" class="mini-fill" style="width:0%"></div></div>
+        <span id="vramSub" class="mini-sub">-- / -- GB</span>
+      </div>
+      <div id="diskCard" class="card mini-card interactive" title="点击查看并勾选系统盘安全清理建议">
+        <div class="mini-head">
+          <span id="diskLabel" class="mini-label">系统盘剩余空间</span>
+          <span id="diskCleanBadge" class="clean-pill">可清理 --G ›</span>
+        </div>
+        <div id="diskVal" class="mini-val">-- GB</div>
+        <div class="mini-track"><div id="diskFill" class="mini-fill" style="width:0%"></div></div>
+        <span id="diskSub" class="mini-sub">点击查看建议清理项</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Layer 3: Single-Focus Smooth Area Chart -->
+  <section class="card chart-card">
+    <div class="chart-header">
+      <div class="seg-group" id="metricTabs">
+        <button class="seg-btn active" data-idx="3" data-name="虚拟内存 Commit" data-warn="82" data-color-var="--pm-chart-commit">虚拟内存</button>
+        <button class="seg-btn" data-idx="2" data-name="物理内存" data-warn="90" data-color-var="--pm-chart-ram">物理内存</button>
+        <button class="seg-btn" data-idx="1" data-name="处理器 CPU" data-warn="88" data-color-var="--pm-chart-cpu">CPU</button>
+        <button class="seg-btn" data-idx="4" data-name="显卡显存" data-warn="88" data-color-var="--pm-chart-vram">显存</button>
+      </div>
+      <div class="seg-group" id="rangeTabs">
+        <button class="seg-btn" data-hrs="1">1h</button>
+        <button class="seg-btn" data-hrs="6">6h</button>
+        <button class="seg-btn active" data-hrs="24">24h</button>
+        <button class="seg-btn" data-hrs="168">7d</button>
+        <button class="seg-btn" data-hrs="720">30d</button>
+      </div>
+    </div>
+    <div class="canvas-box" id="canvasBox">
+      <canvas id="trendCanvas"></canvas>
+      <div id="floatTip" class="floating-tip"></div>
+    </div>
+  </section>
+
+  <!-- Layer 4: Ranked Process Bars & Meaningful Events Only -->
+  <section class="card bottom-grid">
+    <div class="sec-pane">
+      <div class="sec-head">
+        <span class="sec-title">主要内存占用应用</span>
+        <span id="procMeta" class="sec-meta">按虚拟内存排序</span>
+      </div>
+      <div id="procList" class="proc-list"></div>
+    </div>
+
+    <div class="sec-pane">
+      <div class="sec-head">
+        <span class="sec-title">自动优化与异常记录</span>
+        <span id="evtMeta" class="sec-meta">仅展示有效干预</span>
+      </div>
+      <div id="activityBox"></div>
+    </div>
+  </section>
+
+  <details class="help-drawer">
+    <summary>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+      <span id="helpSummaryText">展开快捷命令与托盘使用说明</span>
+    </summary>
+    <div id="helpGrid" class="help-grid">
+      <div><strong>全局秒开看板</strong><br/>按 <code>Win + R</code> 输入 <code>pcmon</code> 回车</div>
+      <div><strong id="helpCleanTitle">系统盘自助清理</strong><br/>点击上方剩余空间卡片勾选清理</div>
+      <div><strong>专注编译免打扰</strong><br/>运行 <code>pcmon mute 1h</code>（仅留 ≥<span id="helpCritPct">91</span>% 救命线）</div>
+      <div id="helpFourthCell"><strong>系统托盘常驻</strong><br/>左键托盘图标秒开看板，右键可刷新、免打扰、开关自启或退出</div>
+    </div>
+  </details>
+
+</div>
+
+<div id="diskModal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <div>
+        <div id="diskModalTitle" class="modal-title">系统盘安全清理建议</div>
+        <div id="diskModalSub" class="modal-sub">已排除编译依赖库与活跃工作区，勾选后点击底部按钮执行</div>
+      </div>
+      <div class="modal-head-btns">
+        <button id="rescanDiskBtn" class="pill-btn" type="button">重新扫描</button>
+        <button id="diskModalClose" class="icon-close" type="button" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="modal-bar">
+      <div class="link-btns">
+        <button type="button" class="text-btn" id="selRecBtn">仅选推荐安全项</button>
+        <button type="button" class="text-btn" id="selAllBtn">全选</button>
+        <button type="button" class="text-btn" id="selNoneBtn">全不选</button>
+      </div>
+      <span id="diskScanTime" style="color:var(--pm-text-muted)"></span>
+    </div>
+    <div id="diskFeedback" class="modal-feedback"></div>
+    <div id="diskItemList" class="modal-body"></div>
+    <div class="modal-foot">
+      <div id="diskSelSummary" class="sel-summary">已选 <strong>0</strong> 项 · 预计释放 <strong>0.00 GB</strong></div>
+      <button id="execCleanBtn" type="button" class="primary-action-btn" disabled>立即清理所选项</button>
+    </div>
+  </div>
+</div>
+
+<div id="vramModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="vramModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <div>
+        <div id="vramModalTitle" class="modal-title">显卡显存透视与无损重置</div>
+        <div id="vramModalSub" class="modal-sub">按需采集真实物理驻留显存，仅对后台渲染子进程开放无损重置</div>
+      </div>
+      <div class="modal-head-btns">
+        <button id="rescanVramBtn" class="pill-btn" type="button">重新扫描</button>
+        <button id="vramModalClose" class="icon-close" type="button" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="modal-bar">
+      <div class="link-btns">
+        <button type="button" class="text-btn" id="vramSelRecBtn">全选可重置项</button>
+        <button type="button" class="text-btn" id="vramSelNoneBtn">全不选</button>
+      </div>
+      <span id="vramScanTime" class="tune-meta-time"></span>
+    </div>
+    <div id="vramFeedback" class="modal-feedback"></div>
+    <div id="vramItemList" class="modal-body"></div>
+    <div class="modal-foot">
+      <div id="vramSelSummary" class="sel-summary">已选 <strong>0</strong> 项 · 预计可释放 <strong>0.0 MB</strong></div>
+      <button id="execVramReclaimBtn" type="button" class="primary-action-btn" disabled>无损重置所选进程</button>
+    </div>
+  </div>
+</div>
+
+<!-- Interactive Performance Tuning Modal -->
+<div id="tuneModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tuneModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <div>
+        <div id="tuneModalTitle" class="modal-title">性能调优</div>
+        <div id="tuneModalSub" class="modal-sub">免 UAC 即时生效 · 首次修改自动保存本机初始快照，随时一键回滚</div>
+      </div>
+      <div class="modal-head-btns">
+        <button id="refreshTuneBtn" class="pill-btn" type="button">刷新状态</button>
+        <button id="tuneModalClose" class="icon-close" type="button" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="modal-bar">
+      <div class="tune-bar-actions">
+        <button id="presetDevFastBtn" class="primary-action-btn compact" type="button">一键开发提速</button>
+        <button id="restoreTuneBtn" class="pill-btn" type="button" disabled>还原初始快照</button>
+      </div>
+      <span id="tuneBaselineTime" class="tune-meta-time">尚未建档（首次修改自动保存）</span>
+    </div>
+    <div id="tuneFeedback" class="modal-feedback"></div>
+    <div id="tuneItemList" class="modal-body"></div>
+    <div class="modal-foot">
+      <div id="tuneFooterSummary" class="sel-summary">纯用户态生效，不写 HKLM、不重启桌面</div>
+      <span class="tune-meta-time">保留 ClearType · 拖拽显内容 · 缩略图</span>
+    </div>
+  </div>
+</div>
+
+<script>window.PCMON=[];window.PCMON_EVT=[];window.PCMON_STATUS=null;window.PCMON_LEDGER=[];window.PCMON_ALERTS=[];window.PCMON_DISK=null;</script>
+<script src="state/latest-status.js"></script>
+<script src="state/disk-suggestions.js"></script>
+<script src="data/samples-prev.js"></script>
+<script src="data/samples-curr.js"></script>
+<script src="data/events-curr.js"></script>
+<script>
+(function(){
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('themeBtn');
+  const themeIcon = document.getElementById('themeIcon');
+  const MOON_ICON_SVG = '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>';
+  const SUN_ICON_SVG = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>';
+
+  function syncThemeIcon() {
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    themeIcon.innerHTML = isDark ? SUN_ICON_SVG : MOON_ICON_SVG;
+    const tipText = isDark ? '切换至浅色主题' : '切换至深色主题';
+    themeBtn.setAttribute('aria-label', tipText);
+    themeBtn.setAttribute('title', tipText);
+  }
+
+  const savedTheme = localStorage.getItem('pcmon-theme');
+  const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (savedTheme === 'dark' || (!savedTheme && sysDark)) {
+    root.setAttribute('data-theme', 'dark');
+  }
+  syncThemeIcon();
+
+  themeBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    if (next === 'dark') root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+    localStorage.setItem('pcmon-theme', next);
+    syncThemeIcon();
+    drawChart();
+  });
+
+  const FRIENDLY_NAMES = {
+    'devenv': 'Visual Studio',
+    'rider64': 'JetBrains Rider',
+    'jetbrains.rider.backend': 'Rider 后端引擎',
+    'idea64': 'IntelliJ IDEA',
+    'pycharm64': 'PyCharm',
+    'webstorm64': 'WebStorm',
+    'goland64': 'GoLand',
+    'clion64': 'CLion',
+    'code': 'VS Code',
+    'cursor': 'Cursor',
+    'windsurf': 'Windsurf',
+    'orca': 'Orca 客户端',
+    'chrome': 'Chrome 浏览器',
+    'msedge': 'Edge 浏览器',
+    'firefox': 'Firefox 浏览器',
+    'vbcscompiler': 'C# Roslyn 编译服务',
+    'msbuild': 'MSBuild 构建引擎',
+    'rust-analyzer': 'Rust 语言服务',
+    'cargo': 'Cargo 构建',
+    'rustc': 'Rust 编译器',
+    'devhub': 'DevHub',
+    'feishu': '飞书',
+    'lark': '飞书',
+    'wechat': '微信',
+    'weixin': '微信',
+    'wxwork': '企业微信',
+    'dingtalk': '钉钉',
+    'wemeetapp': '腾讯会议',
+    'docker': 'Docker',
+    'com.docker.backend': 'Docker Desktop',
+    'vmmem': 'WSL / Hyper-V 虚拟机',
+    'vmmemwsl': 'WSL 虚拟机',
+    'wslservice': 'WSL 服务',
+    'ollama': 'Ollama 大模型',
+    'gameviewerserver': '远控服务 (GameViewer)',
+    'sunloginclient': '向日葵远控',
+    'todesk': 'ToDesk 远控',
+    'python': 'Python',
+    'java': 'Java',
+    'go': 'Go',
+    'postgres': 'PostgreSQL',
+    'mysqld': 'MySQL',
+    'redis-server': 'Redis',
+    'msmpeng': 'Windows Defender',
+    'codex': 'Codex Agent',
+    'claude': 'Claude Agent',
+    'node': 'Node.js 服务'
+  };
+  function friendlyName(raw) {
+    if (!raw) return '进程';
+    return FRIENDLY_NAMES[raw.toLowerCase()] || raw;
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  const st = window.PCMON_STATUS;
+  const samples = window.PCMON || [];
+  const rawEvts = (window.PCMON_EVT || []).slice().reverse();
+  const ledger = window.PCMON_LEDGER || [];
+  const alerts = window.PCMON_ALERTS || [];
+
+  const th = Object.assign({
+    CommitWarnPct: 82,
+    CommitCriticalPct: 91,
+    PhysRamWarnPct: 90,
+    PhysRamCriticalPct: 95,
+    CpuTotalWarnPct: 88,
+    CpuTotalCriticalPct: 95,
+    VramWarnPct: 88,
+    VramCriticalPct: 95,
+    DiskWarnGb: 35,
+    DiskCriticalGb: 12
+  }, (st && st.Thresholds) || {});
+
+  const cap = Object.assign({
+    HasOrcaBot: false,
+    BotName: '',
+    HasWebhook: false,
+    HasHybridCores: true,
+    IsSharedVramOnly: false,
+    SystemDriveLabel: 'C 盘',
+    ActivePort: 18962
+  }, (st && st.Capabilities) || {});
+
+  const driveLabel = cap.SystemDriveLabel || 'C 盘';
+  const isLiveHttp = window.location.protocol === 'http:';
+
+  function safeTimeHm(ts) {
+    return (typeof ts === 'string' && ts.length >= 16) ? ts.slice(11, 16) : '--:--';
+  }
+
+  function liveBaseUrl() {
+    if (isLiveHttp) {
+      return window.location.origin + '/';
+    }
+    const p = Number(cap.ActivePort) || 18962;
+    return `http://127.0.0.1:${p}/`;
+  }
+
+  document.getElementById('diskLabel').textContent = `${driveLabel}剩余空间`;
+  document.getElementById('diskCard').title = `点击查看并勾选${driveLabel}安全清理建议`;
+  document.getElementById('diskModalTitle').textContent = `${driveLabel}安全清理建议`;
+  document.getElementById('helpCleanTitle').textContent = `${driveLabel}自助清理`;
+  document.getElementById('helpCritPct').textContent = th.CommitCriticalPct;
+
+  const commitWarnMarker = document.getElementById('commitWarnMarker');
+  if (commitWarnMarker) {
+    commitWarnMarker.style.left = `${th.CommitWarnPct}%`;
+    commitWarnMarker.title = `${th.CommitWarnPct}% 告警线`;
+  }
+  const commitWarnPctText = document.getElementById('commitWarnPctText');
+  if (commitWarnPctText) commitWarnPctText.textContent = th.CommitWarnPct;
+
+  if (cap.HasOrcaBot) {
+    document.getElementById('pendingHint').innerHTML = '可在桌面通知或飞书回复 <code>#1</code> 立即处置';
+    document.getElementById('helpSummaryText').textContent = '展开快捷命令与飞书联动说明';
+    document.getElementById('helpFourthCell').innerHTML =
+      `<strong>飞书私聊指令</strong><br/>收到 ${escapeHtml(cap.BotName)} 告警后回复 <code>#1</code> 执行 / <code>#2</code> AI深查`;
+  } else {
+    document.getElementById('pendingHint').innerHTML = '可在桌面通知点击按钮或运行 <code>pcmon act #1</code> 立即处置';
+    document.getElementById('helpSummaryText').textContent = '展开快捷命令与托盘使用说明';
+    document.getElementById('helpFourthCell').innerHTML =
+      '<strong>系统托盘常驻</strong><br/>左键托盘图标秒开看板，右键可刷新、免打扰、开关自启或退出';
+  }
+
+  const metricWarnByIdx = {
+    '3': th.CommitWarnPct,
+    '2': th.PhysRamWarnPct,
+    '1': th.CpuTotalWarnPct,
+    '4': th.VramWarnPct
+  };
+  document.querySelectorAll('#metricTabs .seg-btn').forEach(btn => {
+    const w = metricWarnByIdx[btn.dataset.idx];
+    if (typeof w === 'number') btn.dataset.warn = String(w);
+  });
+
+  // Pending alert banner (only shown if there is a real pending item)
+  const pending = alerts.filter(a => a.Status === 'pending').pop();
+  if (pending) {
+    const b = document.getElementById('pendingBanner');
+    b.className = 'alert-banner show' + (pending.Severity === 'critical' ? ' crit' : '');
+    document.getElementById('pendingTitle').textContent = `${pending.Title} (${pending.Id})`;
+    document.getElementById('pendingSub').textContent = `${pending.Line1} · ${pending.Line2}`;
+  }
+
+  function semanticColor(val, warn, crit) {
+    if (val >= crit) return 'var(--pm-crit)';
+    if (val >= warn) return 'var(--pm-warn)';
+    return 'var(--pm-bar-neutral)';
+  }
+
+  if (st) {
+    const warnGb = st.CommitLimitGb * (th.CommitWarnPct / 100);
+    const bufferGb = Math.max(0, (warnGb - st.CommitUsedGb)).toFixed(1);
+    const remainTotalGb = Math.max(0, (st.CommitLimitGb - st.CommitUsedGb)).toFixed(1);
+    const top1 = st.TopCommitProcesses && st.TopCommitProcesses[0];
+    const topHint = top1 ? `当前最高占用为 ${friendlyName(top1.Name)} (${top1.CommitGb} GB)` : '';
+
+    const dot = document.getElementById('heroDot');
+    const hTitle = document.getElementById('heroTitle');
+    const hSub = document.getElementById('heroSub');
+    const chip = document.getElementById('commitChip');
+    const updatedHm = safeTimeHm(st.UpdatedAt);
+
+    const isHeroCrit = st.CommitPct >= th.CommitCriticalPct
+      || st.CDriveFreeGb < th.DiskCriticalGb
+      || st.PhysPct >= th.PhysRamCriticalPct
+      || st.CpuPct >= th.CpuTotalCriticalPct
+      || (!cap.IsSharedVramOnly && st.VramPct >= th.VramCriticalPct);
+    const isHeroWarn = st.CommitPct >= th.CommitWarnPct
+      || st.PhysPct >= th.PhysRamWarnPct
+      || st.CDriveFreeGb < th.DiskWarnGb
+      || st.CpuPct >= th.CpuTotalWarnPct
+      || (!cap.IsSharedVramOnly && st.VramPct >= th.VramWarnPct);
+
+    if (isHeroCrit) {
+      dot.className = 'status-dot crit';
+      hTitle.textContent = '资源逼近红线，建议立即清理释放';
+      hSub.textContent = `虚拟内存仅剩 ${remainTotalGb} GB 可用 · ${topHint} · ${updatedHm} 更新`;
+    } else if (isHeroWarn) {
+      dot.className = 'status-dot warn';
+      hTitle.textContent = '系统负载偏高，请留意多开任务';
+      hSub.textContent = `${topHint} · ${updatedHm} 更新`;
+    } else {
+      dot.className = 'status-dot';
+      hTitle.textContent = st.MuteUntil ? '系统运行流畅（专注免打扰中）' : '系统运行流畅';
+      hSub.textContent = `距卡顿警戒线还有 ${bufferGb} GB 安全缓冲 · ${updatedHm} 更新（共 ${samples.length} 个采样点）`;
+    }
+
+    if (st.CommitPct >= th.CommitCriticalPct) {
+      chip.textContent = '紧急'; chip.className = 'status-chip crit';
+    } else if (st.CommitPct >= th.CommitWarnPct) {
+      chip.textContent = '偏高'; chip.className = 'status-chip warn';
+    } else {
+      chip.textContent = '充裕'; chip.className = 'status-chip';
+    }
+
+    // Mute toggle state
+    const muteBtn = document.getElementById('muteBtn');
+    const muteTxt = document.getElementById('muteBtnText');
+    if (typeof st.MuteUntil === 'string' && st.MuteUntil.length >= 16) {
+      muteBtn.className = 'pill-btn active-mute';
+      muteBtn.dataset.nextMute = 'off';
+      muteTxt.textContent = `免打扰至 ${safeTimeHm(st.MuteUntil)} (点击解除)`;
+    } else {
+      muteBtn.dataset.nextMute = '1h';
+    }
+
+    // Primary Card: Commit
+    document.getElementById('commitPct').textContent = `${st.CommitPct}%`;
+    document.getElementById('commitDetail').textContent = `已用 ${st.CommitUsedGb} / ${st.CommitLimitGb} GB`;
+    document.getElementById('commitLimText').textContent = st.CommitLimitGb;
+    document.getElementById('commitBufferText').textContent =
+      st.CommitPct < th.CommitWarnPct
+        ? `距离 ${th.CommitWarnPct}% 警戒线还有 ${bufferGb} GB 余量`
+        : `已超出 ${th.CommitWarnPct}% 警戒线 ${(st.CommitUsedGb - warnGb).toFixed(1)} GB`;
+    const cFill = document.getElementById('commitFill');
+    cFill.style.width = Math.min(100, st.CommitPct) + '%';
+    cFill.style.background = st.CommitPct >= th.CommitCriticalPct
+      ? 'var(--pm-crit)'
+      : (st.CommitPct >= th.CommitWarnPct ? 'var(--pm-warn)' : 'var(--pm-primary)');
+
+    // Secondary 2x2 Cards (Color ONLY when alerting!)
+    document.getElementById('ramVal').textContent = `${st.PhysPct}%`;
+    document.getElementById('ramSub').textContent = `${st.PhysUsedGb} / ${st.PhysTotalGb} GB`;
+    const rFill = document.getElementById('ramFill');
+    rFill.style.width = Math.min(100, st.PhysPct) + '%';
+    rFill.style.background = semanticColor(st.PhysPct, th.PhysRamWarnPct, th.PhysRamCriticalPct);
+
+    if (st.CpuLabel) {
+      document.getElementById('cpuLabel').textContent = `处理器 · ${st.CpuLabel}`;
+    }
+    document.getElementById('cpuVal').textContent = `${st.CpuPct}%`;
+    const hasEcoActive = ledger.some(x => x.EcoQoS);
+    document.getElementById('cpuSub').textContent = cap.HasHybridCores
+      ? (hasEcoActive ? '后台高占已导流至能效核' : '前台性能核满血可用')
+      : (hasEcoActive ? '后台高占已开启 EcoQoS 效能模式限流' : '前台算力满血可用');
+    const uFill = document.getElementById('cpuFill');
+    uFill.style.width = Math.min(100, st.CpuPct) + '%';
+    uFill.style.background = semanticColor(st.CpuPct, th.CpuTotalWarnPct, th.CpuTotalCriticalPct);
+
+    if (st.GpuName) {
+      document.getElementById('vramLabel').textContent = `显卡显存 · ${st.GpuName}`;
+    }
+    const vFill = document.getElementById('vramFill');
+    if (cap.IsSharedVramOnly) {
+      document.getElementById('vramVal').textContent = '共享';
+      document.getElementById('vramSub').textContent = '共享系统内存 · 点击透视进程';
+      vFill.style.width = '0%';
+      vFill.style.background = 'var(--pm-bar-neutral)';
+    } else {
+      document.getElementById('vramVal').textContent = `${st.VramPct}%`;
+      document.getElementById('vramSub').textContent = `${st.VramUsedGb} / ${st.VramTotalGb} GB`;
+      vFill.style.width = Math.min(100, st.VramPct) + '%';
+      vFill.style.background = semanticColor(st.VramPct, th.VramWarnPct, th.VramCriticalPct);
+    }
+
+    document.getElementById('diskVal').textContent = `${st.CDriveFreeGb} GB`;
+    const dk = window.PCMON_DISK;
+    const cTotalGb = (st.CDriveTotalGb && st.CDriveTotalGb > 0)
+      ? st.CDriveTotalGb
+      : ((dk && dk.CDriveTotalGb > 0) ? dk.CDriveTotalGb : 0);
+    const diskUsedPct = cTotalGb > 0
+      ? Math.max(2, Math.min(100, ((cTotalGb - st.CDriveFreeGb) / cTotalGb) * 100))
+      : Math.max(6, Math.min(100, 100 - (st.CDriveFreeGb / 3.0)));
+    const dFill = document.getElementById('diskFill');
+    dFill.style.width = diskUsedPct.toFixed(1) + '%';
+    dFill.style.background = st.CDriveFreeGb < th.DiskCriticalGb
+      ? 'var(--pm-crit)'
+      : (st.CDriveFreeGb < th.DiskWarnGb ? 'var(--pm-warn)' : 'var(--pm-bar-neutral)');
+    const totalPrefix = cTotalGb > 0 ? `总容量 ${cTotalGb} GB · ` : '';
+    if (dk && dk.TotalReclaimGb >= 0.05) {
+      const badge = document.getElementById('diskCleanBadge');
+      badge.textContent = `可清理 ${dk.TotalReclaimGb.toFixed(1)}G ›`;
+      badge.className = 'clean-pill show';
+      document.getElementById('diskSub').textContent = `${totalPrefix}${dk.Items.length} 项建议可清理`;
+    } else {
+      document.getElementById('diskSub').textContent = `${totalPrefix}空间干净 · 点击可重扫`;
+    }
+
+    // Left Bottom: Visual Ranked Process Bars
+    document.getElementById('procMeta').textContent = `总计 ${st.ProcessCount} 个活跃进程`;
+    const pList = document.getElementById('procList');
+    const procs = st.TopCommitProcesses || [];
+    const maxGb = procs.length ? Math.max(4.0, procs[0].CommitGb * 1.15) : 4.0;
+    pList.innerHTML = procs.map(p => {
+      const w = Math.max(4, Math.min(100, (p.CommitGb / maxGb) * 100)).toFixed(1);
+      const disp = escapeHtml(friendlyName(p.Name));
+      const raw = escapeHtml(p.Name);
+      return `
+        <div class="proc-row">
+          <div class="proc-top">
+            <div class="proc-title" title="${disp} (${raw} · PID ${escapeHtml(p.Pid)})"><span class="proc-name">${disp}</span><span class="proc-raw">${raw} · PID ${escapeHtml(p.Pid)}</span></div>
+            <span class="proc-gb">${p.CommitGb.toFixed(2)} GB</span>
+          </div>
+          <div class="proc-bar-bg"><div class="proc-bar-fill" style="width:${w}%"></div></div>
+        </div>`;
+    }).join('') || '<div class="sec-meta">暂无进程快照</div>';
+  }
+
+  const ALLOWED_EVT_LEVELS = new Set(['heal', 'warn', 'critical', 'action', 'info']);
+  const meaningfulEvts = rawEvts.filter(e =>
+    e.lvl === 'heal' || e.lvl === 'warn' || e.lvl === 'critical' || e.lvl === 'action'
+  );
+  const actBox = document.getElementById('activityBox');
+  if (meaningfulEvts.length === 0 && ledger.length === 0) {
+    actBox.innerHTML = `
+      <div class="calm-empty">
+        <div class="calm-empty-title">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--pm-ok)" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>
+          <span>今日保持零打扰运行</span>
+        </div>
+        <div class="calm-empty-sub">未发生资源越界、瞬时卡死（EventID 2004）或后台争抢，无需任何干预。</div>
+      </div>`;
+  } else {
+    let itemsHtml = ledger.map(x => `
+      <div class="feed-item">
+        <span class="feed-dot heal"></span>
+        <div>
+          <div class="feed-title">${escapeHtml(friendlyName(x.Name))} 已启用静默礼让<span class="feed-time">生效中</span></div>
+          <div class="feed-desc">${x.EcoQoS ? (cap.HasHybridCores ? '已导流至能效核（切回前台自动恢复满血）' : '已开启 EcoQoS 效能模式限流（切回前台自动恢复）') : '已设为低内存优先级'}</div>
+        </div>
+      </div>`).join('');
+    itemsHtml += meaningfulEvts.slice(0, 20).map(e => {
+      const safeLvl = ALLOWED_EVT_LEVELS.has(e.lvl) ? e.lvl : 'info';
+      return `
+      <div class="feed-item">
+        <span class="feed-dot ${safeLvl}"></span>
+        <div>
+          <div class="feed-title">${escapeHtml(e.title)}<span class="feed-time">${escapeHtml(e.ts)}</span></div>
+          <div class="feed-desc">${escapeHtml(e.detail)}</div>
+        </div>
+      </div>`;
+    }).join('');
+    actBox.innerHTML = `<div class="feed-list-wrap"><div class="feed-list">${itemsHtml}</div></div>`;
+  }
+
+  function syncFeedFade() {
+    const wrap = actBox.querySelector('.feed-list-wrap');
+    const list = wrap && wrap.querySelector('.feed-list');
+    if (!wrap || !list) return;
+    const overflows = list.scrollHeight > list.clientHeight + 2;
+    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
+    wrap.classList.toggle('has-bottom-fade', overflows && !atBottom);
+  }
+  const feedListEl = actBox.querySelector('.feed-list');
+  if (feedListEl) {
+    feedListEl.addEventListener('scroll', syncFeedFade, { passive: true });
+    syncFeedFade();
+  }
+
+  // Single-Focus Smooth Area Chart
+  let activeMetric = { idx: 3, name: '虚拟内存 Commit', warn: th.CommitWarnPct, colorVar: '--pm-chart-commit' };
+  let rangeHours = 24;
+  let filtered = [];
+
+  const canvas = document.getElementById('trendCanvas');
+  const tip = document.getElementById('floatTip');
+  const ctx = canvas.getContext('2d');
+
+  function resolveCssVar(varName, fallback) {
+    const val = getComputedStyle(root).getPropertyValue(varName).trim();
+    return val || fallback;
+  }
+
+  function colorWithAlpha(hex, alphaHex) {
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) return hex + alphaHex;
+    return hex;
+  }
+
+  function fmtTime(sec) {
+    const d = new Date(sec * 1000);
+    const p = n => n < 10 ? '0' + n : '' + n;
+    return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function drawChart(hoverIdx) {
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    const strokeColor = resolveCssVar(activeMetric.colorVar, '#2563eb');
+    const monoFont = resolveCssVar('--pm-font-mono', 'Consolas, monospace');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+    const W = rect.width, H = rect.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const nowSec = samples.length ? samples[samples.length - 1][0] : (Date.now() / 1000);
+    filtered = samples.filter(s => s[0] >= nowSec - rangeHours * 3600);
+    if (!filtered.length && samples.length) filtered = samples.slice(-48);
+
+    const padL = 38, padR = 12, padT = 12, padB = 24;
+    const pW = W - padL - padR, pH = H - padT - padB;
+    const yOf = v => padT + pH * (1 - Math.max(0, Math.min(100, v)) / 100);
+    const xOf = i => filtered.length <= 1 ? padL + pW / 2 : padL + (i / (filtered.length - 1)) * pW;
+
+    // Minimalist horizontal reference lines (0, 50, warn, 100)
+    ctx.font = `11px ${monoFont}`;
+    [0, 50, activeMetric.warn, 100].forEach(v => {
+      const y = yOf(v);
+      const isWarn = v === activeMetric.warn;
+      ctx.beginPath();
+      ctx.setLineDash(isWarn ? [4, 4] : []);
+      ctx.strokeStyle = isWarn
+        ? (isDark ? 'rgba(239,68,68,0.45)' : 'rgba(220,38,38,0.38)')
+        : (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.07)');
+      ctx.lineWidth = 1;
+      ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = isWarn ? resolveCssVar('--pm-crit', '#dc2626') : resolveCssVar('--pm-text-muted', '#64748b');
+      ctx.fillText(v + '%', 2, y + 3.5);
+    });
+
+    if (!filtered.length) return;
+
+    const pts = filtered.map((s, i) => ({ x: xOf(i), y: yOf(s[activeMetric.idx]), raw: s }));
+
+    // Soft Area Fill
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + pH);
+    grad.addColorStop(0, colorWithAlpha(strokeColor, isDark ? '38' : '24'));
+    grad.addColorStop(1, colorWithAlpha(strokeColor, '00'));
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, padT + pH);
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.lineTo(p.x, p.y);
+      else {
+        const prev = pts[i - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.lineTo(pts[pts.length - 1].x, padT + pH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Smooth Stroke Curve
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else {
+        const prev = pts[i - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Sparse X-axis timestamps (auto-adapt label count to plot width to prevent narrow-screen overlap)
+    ctx.fillStyle = resolveCssVar('--pm-text-muted', '#64748b');
+    const maxLabels = Math.max(2, Math.min(5, Math.floor(pW / 86)));
+    const count = Math.min(maxLabels, pts.length);
+    for (let k = 0; k < count; k++) {
+      const idx = count === 1 ? 0 : Math.round(k * (pts.length - 1) / (count - 1));
+      const lx = Math.max(padL, Math.min(W - padR - 72, pts[idx].x - 32));
+      ctx.fillText(fmtTime(pts[idx].raw[0]), lx, H - 5);
+    }
+
+    // Active hover dot & vertical hairline
+    if (typeof hoverIdx === 'number' && pts[hoverIdx]) {
+      const hp = pts[hoverIdx];
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.2)';
+      ctx.lineWidth = 1;
+      ctx.moveTo(hp.x, padT); ctx.lineTo(hp.x, padT + pH); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(hp.x, hp.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = strokeColor;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isDark ? '#121215' : '#ffffff';
+      ctx.stroke();
+    }
+  }
+
+  canvas.addEventListener('mousemove', e => {
+    if (!filtered.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const padL = 36, padR = 12;
+    const pW = rect.width - padL - padR;
+    const relX = Math.max(0, Math.min(pW, e.clientX - rect.left - padL));
+    const idx = filtered.length <= 1 ? 0 : Math.round((relX / pW) * (filtered.length - 1));
+    const pt = filtered[idx];
+    if (!pt) return;
+    drawChart(idx);
+
+    const topApps = (pt[6] || '').split('|').slice(0, 3).filter(Boolean).map(s => {
+      const kv = s.split(':');
+      return `${friendlyName(kv[0])} ${kv[1]}G`;
+    }).join(' · ');
+
+    tip.innerHTML = `
+      <div class="tip-time">${escapeHtml(fmtTime(pt[0]))}</div>
+      <div class="tip-val">${escapeHtml(activeMetric.name)}：${escapeHtml(pt[activeMetric.idx])}%</div>
+      <div class="tip-procs">${topApps ? '主要占用：' + escapeHtml(topApps) : ''}</div>`;
+    tip.style.display = 'block';
+
+    const tipW = 230;
+    let left = (e.clientX - rect.left) + 14;
+    if (left + tipW > rect.width) left = (e.clientX - rect.left) - tipW - 14;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = '12px';
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    tip.style.display = 'none';
+    drawChart();
+  });
+
+  document.getElementById('metricTabs').addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    document.querySelectorAll('#metricTabs .seg-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    activeMetric = {
+      idx: parseInt(b.dataset.idx, 10),
+      name: b.dataset.name,
+      warn: parseInt(b.dataset.warn, 10),
+      colorVar: b.dataset.colorVar
+    };
+    drawChart();
+  });
+
+  document.getElementById('rangeTabs').addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    document.querySelectorAll('#rangeTabs .seg-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    rangeHours = parseInt(b.dataset.hrs, 10) || 24;
+    drawChart();
+  });
+
+  window.addEventListener('resize', () => { drawChart(); syncFeedFade(); });
+  drawChart();
+
+  const diskModal = document.getElementById('diskModal');
+  const diskListEl = document.getElementById('diskItemList');
+  const diskFeedbackEl = document.getElementById('diskFeedback');
+  const selSummaryEl = document.getElementById('diskSelSummary');
+  const execCleanBtn = document.getElementById('execCleanBtn');
+  const rescanDiskBtn = document.getElementById('rescanDiskBtn');
+  let diskData = window.PCMON_DISK;
+  const selectedIds = new Set();
+  let cleanPollTimer = null;
+  let activeCleanJobId = '';
+  let isCleanRunning = false;
+  let cleanPollFailures = 0;
+
+  function showModalFeedback(kind, text) {
+    diskFeedbackEl.className = 'modal-feedback ' + kind;
+    diskFeedbackEl.textContent = text;
+  }
+
+  function formatCleanCount(n) {
+    return (Number(n) || 0).toLocaleString('en-US');
+  }
+
+  function formatCleanSize(deletedBytes, deletedGb) {
+    const bytes = Number(deletedBytes) || 0;
+    if (bytes > 0) {
+      if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`;
+      return `${(bytes / 1048576).toFixed(1)} MB`;
+    }
+    const gb = Number(deletedGb) || 0;
+    if (gb >= 1) return `${gb.toFixed(2)} GB`;
+    if (gb > 0) return `${(gb * 1024).toFixed(1)} MB`;
+    return '0.0 MB';
+  }
+
+  function stopCleanPolling() {
+    if (cleanPollTimer) {
+      clearTimeout(cleanPollTimer);
+      cleanPollTimer = null;
+    }
+  }
+
+  function setCleanRunningUi(running, btnText) {
+    isCleanRunning = !!running;
+    rescanDiskBtn.disabled = isCleanRunning;
+    if (isCleanRunning) {
+      execCleanBtn.disabled = true;
+      execCleanBtn.textContent = btnText || '清理中...';
+    } else {
+      execCleanBtn.textContent = '立即清理所选项';
+      updateDiskSelectionSummary();
+    }
+  }
+
+  function applyFinalCleanResult(res) {
+    if (res && res.disk) {
+      diskData = res.disk;
+      window.PCMON_DISK = res.disk;
+      selectedIds.clear();
+      (diskData.Items || []).forEach(it => { if (it.Recommended) selectedIds.add(it.Id); });
+      syncTopDiskBadge();
+      renderDiskModal();
+    }
+    const freedGb = Number(res && res.freedGb) || 0;
+    const deletedGb = Number(res && res.deletedGb) || 0;
+    const deletedFiles = Number(res && res.deletedFiles) || 0;
+    const skippedCount = Number(res && res.skippedCount) || 0;
+    const cFreeGb = (res && res.cFreeGb !== undefined && res.cFreeGb !== null)
+      ? res.cFreeGb
+      : (diskData ? diskData.CDriveFreeGb : 0);
+    const parts = [];
+    if (freedGb > 0) {
+      parts.push(`本次释放 ${freedGb.toFixed(2)} GB`);
+      if (deletedFiles > 0) {
+        parts.push(`共删除 ${formatCleanCount(deletedFiles)} 个文件（约 ${deletedGb.toFixed(2)} GB）`);
+      }
+    } else if (deletedFiles > 0) {
+      parts.push(`已删除 ${formatCleanCount(deletedFiles)} 个文件（约 ${deletedGb.toFixed(2)} GB，整盘净变化为 ${freedGb.toFixed(2)} GB）`);
+    } else {
+      parts.push(`本次释放 ${freedGb.toFixed(2)} GB`);
+    }
+    parts.push(`${driveLabel}当前可用空间 ${cFreeGb} GB`);
+    if (skippedCount > 0) {
+      parts.push(`另有 ${formatCleanCount(skippedCount)} 个文件正被程序占用已跳过（如浏览器正在运行），关闭对应程序后可再次清理`);
+    }
+    showModalFeedback(skippedCount > 0 && deletedFiles === 0 ? 'warn' : 'ok', `清理完成：${parts.join('，')}。`);
+  }
+
+  function handleCleanStatusPayload(stPayload) {
+    const phase = (stPayload && stPayload.phase) ? String(stPayload.phase) : 'idle';
+    const delFiles = Number(stPayload && stPayload.deletedFiles) || 0;
+    const skipCnt = Number(stPayload && stPayload.skippedCount) || 0;
+    const delBytes = Number(stPayload && stPayload.deletedBytes) || 0;
+    const delGb = Number(stPayload && stPayload.deletedGb) || 0;
+    const elapsed = (Number(stPayload && stPayload.elapsedSec) || 0).toFixed(1);
+    const curItem = (stPayload && stPayload.currentItem) ? String(stPayload.currentItem) : '';
+
+    if (phase === 'deleting') {
+      const itemTag = curItem ? `[${curItem}]` : '所选项';
+      const sizeTxt = formatCleanSize(delBytes, delGb);
+      setCleanRunningUi(true, `清理中 (${formatCleanCount(delFiles)})...`);
+      showModalFeedback(
+        'ok',
+        `正在清理 ${itemTag}：已删 ${formatCleanCount(delFiles)} 个文件（约 ${sizeTxt}），跳过 ${formatCleanCount(skipCnt)} 个，已耗时 ${elapsed}s...`
+      );
+      return true;
+    }
+    if (phase === 'rescanning') {
+      setCleanRunningUi(true, '统计空间中...');
+      showModalFeedback(
+        'ok',
+        `文件删除完毕（已删 ${formatCleanCount(delFiles)} 个，跳过 ${formatCleanCount(skipCnt)} 个），正在重新统计${driveLabel}可用空间（已耗时 ${elapsed}s）...`
+      );
+      return true;
+    }
+    if (phase === 'done') {
+      stopCleanPolling();
+      activeCleanJobId = '';
+      setCleanRunningUi(false);
+      applyFinalCleanResult(stPayload);
+      return false;
+    }
+    if (phase === 'error') {
+      stopCleanPolling();
+      activeCleanJobId = '';
+      setCleanRunningUi(false);
+      showModalFeedback('warn', `清理失败：${(stPayload && stPayload.error) ? stPayload.error : '后台清理发生未知错误'}。`);
+      return false;
+    }
+    stopCleanPolling();
+    activeCleanJobId = '';
+    setCleanRunningUi(false);
+    return false;
+  }
+
+  async function fetchCleanStatus(jobId) {
+    const qs = jobId ? `?jobId=${encodeURIComponent(jobId)}&t=${Date.now()}` : `?t=${Date.now()}`;
+    const resp = await fetch('/api/disk-clean-status' + qs, { cache: 'no-store' });
+    let data = null;
+    try {
+      const text = await resp.text();
+      if (text) data = JSON.parse(text);
+    } catch (_) {}
+    if (!resp.ok) {
+      const code = (data && data.error) ? String(data.error) : ('http_' + resp.status);
+      const err = new Error(code);
+      err.status = resp.status;
+      err.code = code;
+      throw err;
+    }
+    return data;
+  }
+
+  function startCleanPolling(jobId) {
+    stopCleanPolling();
+    activeCleanJobId = jobId || '';
+    cleanPollFailures = 0;
+
+    async function pollOnce() {
+      if (!diskModal.classList.contains('open')) {
+        stopCleanPolling();
+        return;
+      }
+      try {
+        const data = await fetchCleanStatus(activeCleanJobId);
+        cleanPollFailures = 0;
+        const keepPolling = handleCleanStatusPayload(data);
+        if (keepPolling && diskModal.classList.contains('open')) {
+          cleanPollTimer = setTimeout(pollOnce, 500);
+        }
+      } catch (err) {
+        cleanPollFailures++;
+        if (cleanPollFailures < 6 && diskModal.classList.contains('open')) {
+          cleanPollTimer = setTimeout(pollOnce, 1000);
+        } else {
+          stopCleanPolling();
+          setCleanRunningUi(false);
+          showModalFeedback('warn', formatApiErrorMessage('清理进度查询', err));
+        }
+      }
+    }
+
+    cleanPollTimer = setTimeout(pollOnce, 500);
+  }
+
+  async function probeRunningCleanJob() {
+    if (!isLiveHttp) return;
+    try {
+      const data = await fetchCleanStatus('');
+      if (!diskModal.classList.contains('open')) return;
+      if (data && data.running === true) {
+        handleCleanStatusPayload(data);
+        startCleanPolling(data.jobId || '');
+      } else if (isCleanRunning && data) {
+        handleCleanStatusPayload(data);
+      }
+    } catch (_) {}
+  }
+
+  function closeDiskModal() {
+    stopCleanPolling();
+    diskModal.classList.remove('open');
+  }
+
+  let sessionWriteToken = '';
+
+  async function ensureBootstrapToken(forceRefresh) {
+    if (!isLiveHttp) return '';
+    if (!forceRefresh && sessionWriteToken) return sessionWriteToken;
+    let resp;
+    try {
+      resp = await fetch('/api/bootstrap?t=' + Date.now(), { cache: 'no-store' });
+    } catch (netErr) {
+      const err = new Error('network_error');
+      err.status = 0;
+      err.code = 'network_error';
+      err.cause = netErr;
+      throw err;
+    }
+    let data = null;
+    try {
+      const text = await resp.text();
+      if (text) data = JSON.parse(text);
+    } catch (_) {}
+    if (!resp.ok || !data || !data.ok || !data.token) {
+      const code = (data && data.error) ? String(data.error) : ('http_' + resp.status);
+      const err = new Error(code);
+      err.status = resp.status;
+      err.code = code;
+      throw err;
+    }
+    sessionWriteToken = String(data.token);
+    if (data.port) cap.ActivePort = Number(data.port);
+    return sessionWriteToken;
+  }
+
+  async function callLocalApi(apiPath, bodyText, tokenOverride) {
+    const tk = tokenOverride !== undefined ? tokenOverride : await ensureBootstrapToken(false);
+    let resp;
+    try {
+      resp = await fetch(apiPath, {
+        method: 'POST',
+        headers: { 'X-PcMon-Token': tk, 'Content-Type': 'text/plain; charset=utf-8' },
+        body: bodyText || ''
+      });
+    } catch (netErr) {
+      const err = new Error('network_error');
+      err.status = 0;
+      err.code = 'network_error';
+      err.cause = netErr;
+      throw err;
+    }
+    let data = null;
+    try {
+      const text = await resp.text();
+      if (text) data = JSON.parse(text);
+    } catch (_) {}
+    if (!resp.ok) {
+      const code = (data && data.error) ? String(data.error) : ('http_' + resp.status);
+      const err = new Error(code);
+      err.status = resp.status;
+      err.code = code;
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  }
+
+  async function callLocalApiWithTokenRetry(apiPath, bodyText) {
+    try {
+      return await callLocalApi(apiPath, bodyText);
+    } catch (err) {
+      if (err && err.status === 403 && err.code === 'invalid_token') {
+        const refreshed = await ensureBootstrapToken(true);
+        if (refreshed) {
+          return await callLocalApi(apiPath, bodyText, refreshed);
+        }
+      }
+      throw err;
+    }
+  }
+
+  function formatApiErrorMessage(actionName, err) {
+    const baseUrl = liveBaseUrl();
+    const status = err && typeof err.status === 'number' ? err.status : 0;
+    const code = err && err.code ? err.code : '';
+    if (code === 'network_error' || status === 0) {
+      return `${actionName}请求连接失败，请确认 PcMonAgent 守护进程正在运行（${baseUrl}）。`;
+    }
+    if (status === 403 && code === 'host_forbidden') {
+      return `${actionName}请求被主机名校验拦截（host_forbidden），请直接访问 ${baseUrl}。`;
+    }
+    if (status === 403 && code === 'cross_site_forbidden') {
+      return `${actionName}请求被跨站防护拦截（cross_site_forbidden），请直接打开 ${baseUrl} 操作。`;
+    }
+    if (status === 403 && code === 'origin_forbidden') {
+      return `${actionName}请求被来源校验拦截（origin_forbidden），请从 ${baseUrl} 访问看板。`;
+    }
+    if (status === 403 && code === 'invalid_token') {
+      return `${actionName}令牌已失效（invalid_token），请刷新页面后重试。`;
+    }
+    if (status === 400 && code === 'foreground_unavailable') {
+      return `${actionName}已暂停：当前处于窗口切换过渡态无法确认前台窗口，请稍后重试。`;
+    }
+    if (status === 400 && code === 'reclaim_rejected') {
+      return `${actionName}被安全策略拦截：所选进程已退出、处于前台或不属于可无损重置的后台渲染子进程。`;
+    }
+    if (status === 400 && code === 'no_baseline') {
+      return `${actionName}失败：尚未生成初始基线快照，请先执行一次调优修改。`;
+    }
+    if (status === 400 && code === 'invalid_param') {
+      return `${actionName}参数校验未通过（invalid_param），请刷新状态后重试。`;
+    }
+    if (status >= 500 || code === 'internal_error') {
+      return `${actionName}执行时本地服务发生内部错误（HTTP ${status || 500}），请检查 state/error.log。`;
+    }
+    return `${actionName}请求失败（HTTP ${status || '未知'}${code ? ' · ' + code : ''}），请稍后重试。`;
+  }
+
+  const inlineNoticeEl = document.getElementById('inlineNotice');
+  const inlineNoticeTextEl = document.getElementById('inlineNoticeText');
+  let inlineNoticeTimer = null;
+
+  function showInlineNotice(text) {
+    inlineNoticeTextEl.textContent = text;
+    inlineNoticeEl.classList.add('show');
+    if (inlineNoticeTimer) clearTimeout(inlineNoticeTimer);
+    inlineNoticeTimer = setTimeout(() => {
+      inlineNoticeEl.classList.remove('show');
+    }, 6500);
+  }
+  document.getElementById('inlineNoticeClose').addEventListener('click', () => {
+    inlineNoticeEl.classList.remove('show');
+    if (inlineNoticeTimer) clearTimeout(inlineNoticeTimer);
+  });
+
+  document.getElementById('refreshNowBtn').addEventListener('click', async function() {
+    if (!isLiveHttp) {
+      showInlineNotice(`当前为静态只读预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 执行实时刷新。`);
+      return;
+    }
+    this.disabled = true;
+    try { await callLocalApiWithTokenRetry('/api/now', ''); window.location.reload(); }
+    catch (err) {
+      this.disabled = false;
+      showInlineNotice(formatApiErrorMessage('实时刷新', err));
+    }
+  });
+
+  document.getElementById('muteBtn').addEventListener('click', async function() {
+    if (!isLiveHttp) {
+      showInlineNotice(`当前为静态只读预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 切换免打扰。`);
+      return;
+    }
+    this.disabled = true;
+    try { await callLocalApiWithTokenRetry('/api/mute', this.dataset.nextMute || '1h'); window.location.reload(); }
+    catch (err) {
+      this.disabled = false;
+      showInlineNotice(formatApiErrorMessage('免打扰切换', err));
+    }
+  });
+
+  function syncTopDiskBadge() {
+    if (!diskData) return;
+    document.getElementById('diskVal').textContent = `${diskData.CDriveFreeGb} GB`;
+    const cTotalGb = (diskData.CDriveTotalGb && diskData.CDriveTotalGb > 0)
+      ? diskData.CDriveTotalGb
+      : ((st && st.CDriveTotalGb > 0) ? st.CDriveTotalGb : 0);
+    const dFill = document.getElementById('diskFill');
+    if (cTotalGb > 0) {
+      const pct = Math.max(2, Math.min(100, ((cTotalGb - diskData.CDriveFreeGb) / cTotalGb) * 100));
+      dFill.style.width = pct.toFixed(1) + '%';
+    }
+    dFill.style.background = diskData.CDriveFreeGb < th.DiskCriticalGb
+      ? 'var(--pm-crit)'
+      : (diskData.CDriveFreeGb < th.DiskWarnGb ? 'var(--pm-warn)' : 'var(--pm-bar-neutral)');
+    const totalPrefix = cTotalGb > 0 ? `总容量 ${cTotalGb} GB · ` : '';
+    const badge = document.getElementById('diskCleanBadge');
+    if (diskData.TotalReclaimGb >= 0.05 && diskData.Items && diskData.Items.length > 0) {
+      badge.textContent = `可清理 ${diskData.TotalReclaimGb.toFixed(1)}G ›`;
+      badge.className = 'clean-pill show';
+      document.getElementById('diskSub').textContent = `${totalPrefix}${diskData.Items.length} 项建议可清理`;
+    } else {
+      badge.className = 'clean-pill';
+      document.getElementById('diskSub').textContent = `${totalPrefix}空间干净 · 点击可重扫`;
+    }
+  }
+
+  function renderDiskModal() {
+    if (!diskData || !diskData.Items || diskData.Items.length === 0) {
+      document.getElementById('diskModalSub').textContent =
+        diskData ? `当前${driveLabel}可用 ${diskData.CDriveFreeGb} GB · 所有推荐项已清理干净` : '暂无扫描数据';
+      diskListEl.innerHTML = `
+        <div class="calm-empty">
+          <div class="calm-empty-title">${escapeHtml(driveLabel)}目前非常干净，暂无建议清理项</div>
+          <div class="calm-empty-sub">点击右上角「重新扫描」可随时执行实时复查。</div>
+        </div>`;
+      updateDiskSelectionSummary();
+      return;
+    }
+
+    document.getElementById('diskModalSub').textContent =
+      `当前${driveLabel}可用 ${diskData.CDriveFreeGb} GB · 共检出 ${diskData.TotalReclaimGb.toFixed(2)} GB 可清理空间`;
+    document.getElementById('diskScanTime').textContent =
+      `扫描时间：${(diskData.ScannedAt || '').slice(5, 16)}`;
+
+    let html = diskData.Items.map(item => {
+      const checked = selectedIds.has(item.Id);
+      const safeId = escapeHtml(item.Id);
+      return `
+        <div class="clean-item ${checked ? 'checked' : ''}" data-id="${safeId}">
+          <input type="checkbox" class="clean-cb" ${checked ? 'checked' : ''} tabindex="-1" />
+          <div class="clean-main">
+            <div class="clean-row-top">
+              <span class="clean-name">[${safeId}] ${escapeHtml(item.Title)}</span>
+              <span class="clean-tag ${item.Recommended ? '' : 'opt'}">${escapeHtml(item.Tag)}</span>
+            </div>
+            <div class="clean-note">${escapeHtml(item.Note)}</div>
+            <div class="clean-path">${escapeHtml(item.PathHint)}</div>
+          </div>
+          <div class="clean-right">
+            <span class="clean-size">${Number(item.SizeGb || 0).toFixed(2)} GB</span>
+            <button type="button" class="open-dir-link" data-open-id="${safeId}">查看目录</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    if (diskData.ProtectedNotes && diskData.ProtectedNotes.length) {
+      html += `<div class="protect-box">` +
+        diskData.ProtectedNotes.map(n => `<div>• ${escapeHtml(n)}</div>`).join('') +
+        `</div>`;
+    }
+    diskListEl.innerHTML = html;
+    updateDiskSelectionSummary();
+  }
+
+  function updateDiskSelectionSummary() {
+    if (!diskData || !diskData.Items) {
+      selSummaryEl.innerHTML = '暂无可清理项';
+      execCleanBtn.disabled = true;
+      return;
+    }
+    let cnt = 0, sumGb = 0;
+    diskData.Items.forEach(it => {
+      if (selectedIds.has(it.Id)) { cnt++; sumGb += it.SizeGb; }
+    });
+    selSummaryEl.innerHTML = `已选 <strong>${cnt}</strong> 项 · 预计释放 <strong>${sumGb.toFixed(2)} GB</strong>`;
+    execCleanBtn.disabled = isCleanRunning || (cnt === 0);
+  }
+
+  if (diskData && diskData.Items) {
+    diskData.Items.forEach(it => { if (it.Recommended) selectedIds.add(it.Id); });
+  }
+
+  document.getElementById('diskCard').addEventListener('click', () => {
+    if (!isLiveHttp) {
+      showModalFeedback('warn', `提示：当前为只读静态预览（沙箱禁止删除本机文件）。请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 执行清理。`);
+    }
+    renderDiskModal();
+    diskModal.classList.add('open');
+    if (isLiveHttp) {
+      probeRunningCleanJob();
+    }
+  });
+  document.getElementById('diskModalClose').addEventListener('click', closeDiskModal);
+  diskModal.addEventListener('click', e => {
+    if (e.target === diskModal) closeDiskModal();
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (diskModal.classList.contains('open')) closeDiskModal();
+      if (tuneModal.classList.contains('open')) closeTuneModal();
+      if (vramModal.classList.contains('open')) closeVramModal();
+    }
+  });
+
+  diskListEl.addEventListener('click', async e => {
+    const openBtn = e.target.closest('[data-open-id]');
+    if (openBtn) {
+      e.stopPropagation();
+      if (!isLiveHttp) {
+        showModalFeedback('warn', `当前为只读静态预览，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 查看目录。`);
+        return;
+      }
+      try { await callLocalApiWithTokenRetry('/api/disk-open', openBtn.dataset.openId); }
+      catch (err) { showModalFeedback('warn', formatApiErrorMessage('打开目录', err)); }
+      return;
+    }
+    const row = e.target.closest('.clean-item');
+    if (!row) return;
+    const id = row.dataset.id;
+    if (selectedIds.has(id)) selectedIds.delete(id);
+    else selectedIds.add(id);
+    renderDiskModal();
+  });
+
+  document.getElementById('selRecBtn').addEventListener('click', () => {
+    selectedIds.clear();
+    if (diskData && diskData.Items) diskData.Items.forEach(it => { if (it.Recommended) selectedIds.add(it.Id); });
+    renderDiskModal();
+  });
+  document.getElementById('selAllBtn').addEventListener('click', () => {
+    selectedIds.clear();
+    if (diskData && diskData.Items) diskData.Items.forEach(it => selectedIds.add(it.Id));
+    renderDiskModal();
+  });
+  document.getElementById('selNoneBtn').addEventListener('click', () => {
+    selectedIds.clear();
+    renderDiskModal();
+  });
+
+  rescanDiskBtn.addEventListener('click', async () => {
+    if (isCleanRunning) return;
+    if (!isLiveHttp) {
+      showModalFeedback('warn', `当前为只读静态预览，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 执行实时扫描。`);
+      return;
+    }
+    rescanDiskBtn.disabled = true;
+    rescanDiskBtn.textContent = '扫描中...';
+    try {
+      const res = await callLocalApiWithTokenRetry('/api/disk-scan', '');
+      if (res && res.disk) {
+        diskData = res.disk;
+        window.PCMON_DISK = res.disk;
+        selectedIds.clear();
+        (diskData.Items || []).forEach(it => { if (it.Recommended) selectedIds.add(it.Id); });
+        syncTopDiskBadge();
+        renderDiskModal();
+        showModalFeedback('ok', `已刷新最新扫描结果：当前${driveLabel}可用 ${diskData.CDriveFreeGb} GB。`);
+      }
+    } catch (err) {
+      showModalFeedback('warn', formatApiErrorMessage('扫描', err));
+    } finally {
+      rescanDiskBtn.disabled = isCleanRunning;
+      rescanDiskBtn.textContent = '重新扫描';
+    }
+  });
+
+  execCleanBtn.addEventListener('click', async () => {
+    if (!diskData || selectedIds.size === 0 || isCleanRunning) return;
+    if (!isLiveHttp) {
+      showModalFeedback('warn', `当前为只读静态预览（受沙箱限制无法删文件），请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 执行清理。`);
+      return;
+    }
+    const ids = Array.from(selectedIds).join(',');
+    setCleanRunningUi(true, '提交清理任务...');
+    showModalFeedback('ok', '正在提交后台异步清理任务，请稍候...');
+    try {
+      const res = await callLocalApiWithTokenRetry('/api/disk-clean', ids);
+      if (res && res.ok) {
+        if (res.async === true) {
+          if (res.status) {
+            const keepPolling = handleCleanStatusPayload(res.status);
+            if (keepPolling) {
+              startCleanPolling(res.jobId || (res.status && res.status.jobId) || '');
+            }
+          } else {
+            setCleanRunningUi(true, '清理中 (0)...');
+            showModalFeedback('ok', '已提交后台清理任务，正在获取实时进度...');
+            startCleanPolling(res.jobId || '');
+          }
+          return;
+        }
+        setCleanRunningUi(false);
+        if (res.disk) {
+          applyFinalCleanResult(res);
+        }
+      } else {
+        setCleanRunningUi(false);
+      }
+    } catch (err) {
+      setCleanRunningUi(false);
+      showModalFeedback('warn', formatApiErrorMessage('清理', err));
+    }
+  });
+
+  // Performance Tuning Modal & Live State Logic
+  const tuneBtn = document.getElementById('tuneBtn');
+  const tuneBtnText = document.getElementById('tuneBtnText');
+  const tuneModal = document.getElementById('tuneModal');
+  const tuneFeedbackEl = document.getElementById('tuneFeedback');
+  const tuneListEl = document.getElementById('tuneItemList');
+  const tuneBaselineTimeEl = document.getElementById('tuneBaselineTime');
+  const tuneFooterSummaryEl = document.getElementById('tuneFooterSummary');
+  const refreshTuneBtn = document.getElementById('refreshTuneBtn');
+  const presetDevFastBtn = document.getElementById('presetDevFastBtn');
+  const restoreTuneBtn = document.getElementById('restoreTuneBtn');
+  let tuneState = null;
+  let tuneBusy = false;
+
+  function showTuneFeedback(kind, text) {
+    if (!text) {
+      tuneFeedbackEl.className = 'modal-feedback';
+      tuneFeedbackEl.textContent = '';
+      return;
+    }
+    tuneFeedbackEl.className = 'modal-feedback ' + kind;
+    tuneFeedbackEl.textContent = text;
+  }
+
+  function closeTuneModal() {
+    tuneModal.classList.remove('open');
+  }
+
+  function updateTuneEntryBadge() {
+    if (!tuneState) {
+      tuneBtnText.textContent = '性能调优';
+      tuneBtn.classList.remove('tune-hint');
+      return;
+    }
+    const cnt = Number(tuneState.optimizableCount) || 0;
+    if (cnt > 0) {
+      tuneBtnText.textContent = `性能调优 · 可优化 ${cnt}`;
+      tuneBtn.classList.add('tune-hint');
+    } else {
+      tuneBtnText.textContent = '性能调优';
+      tuneBtn.classList.remove('tune-hint');
+    }
+  }
+
+  function renderTuneModal() {
+    const stData = tuneState;
+    const hasBaseline = !!(stData && stData.hasBaseline);
+    restoreTuneBtn.disabled = tuneBusy || !isLiveHttp || !hasBaseline;
+    presetDevFastBtn.disabled = tuneBusy;
+    refreshTuneBtn.disabled = tuneBusy;
+
+    if (hasBaseline && stData.baselineSavedAt) {
+      tuneBaselineTimeEl.textContent = `初始快照：${String(stData.baselineSavedAt).slice(5, 16)}`;
+    } else if (!isLiveHttp) {
+      tuneBaselineTimeEl.textContent = '静态预览态 · 仅查看说明';
+    } else {
+      tuneBaselineTimeEl.textContent = '尚未修改（首次改动自动建档）';
+    }
+
+    const plans = (stData && Array.isArray(stData.powerPlans)) ? stData.powerPlans : [];
+    const curGuid = (stData && stData.powerPlanGuid) ? String(stData.powerPlanGuid) : '';
+    const planOptionsHtml = plans.length
+      ? plans.map(p => `<option value="${escapeHtml(p.guid)}" ${p.guid === curGuid ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')
+      : '<option value="">打开本地服务后加载电源方案</option>';
+
+    const items = [
+      {
+        key: 'transparency',
+        title: '窗口透明毛玻璃',
+        tag: stData ? (stData.transparency ? '可关闭提速' : '清爽档已达成') : '静态说明',
+        tagOpt: !(stData && !stData.transparency),
+        note: '关闭任务栏与窗口 Acrylic/Mica 半透明合成开销，降低 DWM 显存与 GPU 占用。',
+        checked: stData ? !!stData.transparency : false,
+        nextValue: stData ? !stData.transparency : false
+      },
+      {
+        key: 'windowAnim',
+        title: '窗口与任务栏动画',
+        tag: stData ? (stData.windowAnim ? '可关闭提速' : '清爽档已达成') : '静态说明',
+        tagOpt: !(stData && !stData.windowAnim),
+        note: '关闭窗口最小化/最大化缩放与任务栏滑入动画，多窗口切换更干脆跟手。',
+        checked: stData ? !!stData.windowAnim : false,
+        nextValue: stData ? !stData.windowAnim : false
+      },
+      {
+        key: 'uiEffects',
+        title: '菜单淡入与阴影特效',
+        tag: stData ? (stData.uiEffects ? '可关闭提速' : '清爽档已达成') : '静态说明',
+        tagOpt: !(stData && !stData.uiEffects),
+        note: '关闭菜单淡入、阴影、提示动画与列表平滑滚动；保留 ClearType 字体平滑、拖拽显内容与缩略图。',
+        checked: stData ? !!stData.uiEffects : false,
+        nextValue: stData ? !stData.uiEffects : false
+      },
+      {
+        key: 'gameMode',
+        title: 'Windows 游戏模式',
+        tag: stData ? (stData.gameMode ? '清爽档已达成' : '建议开启') : '静态说明',
+        tagOpt: !(stData && stData.gameMode),
+        note: '减少后台 Windows 更新与非必要通知抢占，专注高负载开发与多核编译。',
+        checked: stData ? !!stData.gameMode : false,
+        nextValue: stData ? !stData.gameMode : true
+      }
+    ];
+
+    if (!stData || stData.pcieAspmSupported !== false) {
+      const pcieSleepOn = stData ? !stData.pcieAspmOff : false;
+      items.push({
+        key: 'pcieAspmOff',
+        title: '插电态 PCIe 显卡省电休眠',
+        tag: stData ? (pcieSleepOn ? '可关闭提速' : '清爽档已达成') : '静态说明',
+        tagOpt: !(stData && !pcieSleepOn),
+        note: '关闭插电时显卡 PCIe ASPM 链路省电休眠以降低渲染唤醒抖动，保留电池直流配置不变。',
+        checked: pcieSleepOn,
+        nextValue: pcieSleepOn
+      });
+    }
+
+    if (!stData || stData.windowedSwapSupported !== false) {
+      items.push({
+        key: 'windowedSwapUpgrade',
+        title: 'Win11 窗口化渲染直通',
+        tag: stData ? (stData.windowedSwapUpgrade ? '清爽档已达成' : '建议开启') : '静态说明',
+        tagOpt: !(stData && stData.windowedSwapUpgrade),
+        note: '开启 DirectX 窗口化交换链优化（SwapEffectUpgradeEnable=1），保留既有 DirectX 偏好键值。',
+        checked: stData ? !!stData.windowedSwapUpgrade : false,
+        nextValue: stData ? !stData.windowedSwapUpgrade : true
+      });
+    }
+
+    const powerRowHtml = `
+      <div class="tune-item">
+        <div class="clean-main">
+          <div class="clean-row-top">
+            <span class="clean-name">电源方案</span>
+            <span class="clean-tag ${stData && plans.some(p => p.active && (/卓越性能|Ultimate|高性能|High performance/i.test(p.name) || p.guid === 'e9a42b02-d5df-448d-aa00-03f14749eb61' || p.guid === '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c')) ? '' : 'opt'}">${stData ? (plans.find(p => p.active)?.name || '未知') : '实时读取'}</span>
+          </div>
+          <div class="clean-note">优先使用「卓越性能」或「高性能」，减少 CPU 频繁降频带来的编译与切窗抖动。</div>
+        </div>
+        <div class="tune-control">
+          <select id="tunePowerSelect" class="tune-select" aria-label="选择电源方案" ${tuneBusy ? 'disabled' : ''}>
+            ${planOptionsHtml}
+          </select>
+        </div>
+      </div>`;
+
+    const toggleRowsHtml = items.map(it => {
+      const label = stData ? (it.checked ? '开' : '关') : '预览';
+      return `
+        <div class="tune-item">
+          <div class="clean-main">
+            <div class="clean-row-top">
+              <span class="clean-name">${it.title}</span>
+              <span class="clean-tag ${it.tagOpt ? 'opt' : ''}">${it.tag}</span>
+            </div>
+            <div class="clean-note">${it.note}</div>
+          </div>
+          <div class="tune-control">
+            <button type="button" role="switch" aria-checked="${it.checked ? 'true' : 'false'}" aria-label="${escapeHtml(it.title)}" class="tune-switch" data-tune-key="${it.key}" data-next-val="${it.nextValue ? 'true' : 'false'}" ${tuneBusy ? 'disabled' : ''}>
+              <span class="tune-switch-label">${label}</span>
+              <span class="tune-switch-track" aria-hidden="true"><span class="tune-switch-thumb"></span></span>
+            </button>
+          </div>
+        </div>`;
+    }).join('');
+
+    const hagsTagText = stData ? (stData.hagsLabel || '未知') : '只读体检';
+    const hagsIsOn = !!(stData && stData.hagsEnabled);
+    const hagsRowHtml = `
+      <div class="tune-item">
+        <div class="clean-main">
+          <div class="clean-row-top">
+            <span class="clean-name">硬件加速 GPU 计划（HAGS）</span>
+            <span class="clean-tag ${hagsIsOn ? '' : 'opt'}">${escapeHtml(hagsTagText)}</span>
+          </div>
+          <div class="clean-note">只读体检项（不写 HKLM）；如需调整可直跳系统图形设置，更改后重启生效。</div>
+        </div>
+        <div class="tune-control">
+          <button type="button" class="pill-btn" data-open-graphics="1" ${tuneBusy ? 'disabled' : ''}>系统图形设置 ↗</button>
+        </div>
+      </div>`;
+
+    tuneListEl.innerHTML = powerRowHtml + toggleRowsHtml + hagsRowHtml;
+
+    if (stData) {
+      const cnt = Number(stData.optimizableCount) || 0;
+      tuneFooterSummaryEl.innerHTML = cnt > 0
+        ? `当前可优化 <strong>${cnt}</strong> 项 · 纯用户态免 UAC 即时生效`
+        : `已达到 <strong>清爽开发档</strong> · 纯用户态免 UAC 即时生效`;
+    } else {
+      tuneFooterSummaryEl.textContent = '纯用户态生效，不写 HKLM、不重启桌面';
+    }
+  }
+
+  async function fetchTuneState(silent) {
+    if (!isLiveHttp) return null;
+    try {
+      const resp = await fetch('/api/tune-state?t=' + Date.now(), { cache: 'no-store' });
+      let data = null;
+      try {
+        const text = await resp.text();
+        if (text) data = JSON.parse(text);
+      } catch (_) {}
+      if (!resp.ok || !data || !data.ok) {
+        const code = (data && data.error) ? String(data.error) : ('http_' + resp.status);
+        const err = new Error(code);
+        err.status = resp.status;
+        err.code = code;
+        throw err;
+      }
+      tuneState = data;
+      updateTuneEntryBadge();
+      if (tuneModal.classList.contains('open')) renderTuneModal();
+      return data;
+    } catch (err) {
+      if (!silent) {
+        showTuneFeedback('warn', formatApiErrorMessage('读取性能调优状态', err));
+      }
+      return null;
+    }
+  }
+
+  async function applyTuneAction(actionName, payloadObj) {
+    if (!isLiveHttp) {
+      showTuneFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 执行性能调优。`);
+      renderTuneModal();
+      return;
+    }
+    if (tuneBusy) return;
+    tuneBusy = true;
+    renderTuneModal();
+    try {
+      const res = await callLocalApiWithTokenRetry('/api/tune-apply', JSON.stringify(payloadObj));
+      if (res && res.state) {
+        tuneState = res.state;
+        updateTuneEntryBadge();
+      }
+      showTuneFeedback('ok', (res && res.message) ? res.message : `${actionName}已完成。`);
+    } catch (err) {
+      showTuneFeedback('warn', formatApiErrorMessage(actionName, err));
+    } finally {
+      tuneBusy = false;
+      renderTuneModal();
+    }
+  }
+
+  tuneBtn.addEventListener('click', async () => {
+    if (!isLiveHttp) {
+      showTuneFeedback('warn', `提示：当前为只读静态预览态（沙箱禁止修改本机设置）。请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 使用性能调优。`);
+      renderTuneModal();
+      tuneModal.classList.add('open');
+      return;
+    }
+    showTuneFeedback('', '');
+    renderTuneModal();
+    tuneModal.classList.add('open');
+    await fetchTuneState(false);
+  });
+
+  document.getElementById('tuneModalClose').addEventListener('click', closeTuneModal);
+  tuneModal.addEventListener('click', e => {
+    if (e.target === tuneModal) closeTuneModal();
+  });
+
+  refreshTuneBtn.addEventListener('click', async () => {
+    if (!isLiveHttp) {
+      showTuneFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 刷新状态。`);
+      return;
+    }
+    refreshTuneBtn.disabled = true;
+    refreshTuneBtn.textContent = '刷新中...';
+    const data = await fetchTuneState(false);
+    refreshTuneBtn.textContent = '刷新状态';
+    refreshTuneBtn.disabled = tuneBusy;
+    if (data) {
+      showTuneFeedback('ok', `已刷新本机调优状态（当前可优化 ${data.optimizableCount} 项）。`);
+    }
+  });
+
+  presetDevFastBtn.addEventListener('click', () => {
+    applyTuneAction('一键开发提速', { action: 'preset', name: 'dev_fast' });
+  });
+
+  restoreTuneBtn.addEventListener('click', () => {
+    applyTuneAction('还原初始快照', { action: 'restore' });
+  });
+
+  tuneListEl.addEventListener('click', async e => {
+    const gfxBtn = e.target.closest('[data-open-graphics]');
+    if (gfxBtn) {
+      if (!isLiveHttp) {
+        showTuneFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 打开系统图形设置。`);
+        return;
+      }
+      try {
+        await callLocalApiWithTokenRetry('/api/open-graphics-settings', '');
+        showTuneFeedback('ok', '已调起 Windows 系统图形设置页面。');
+      } catch (err) {
+        showTuneFeedback('warn', formatApiErrorMessage('打开系统图形设置', err));
+      }
+      return;
+    }
+    const btn = e.target.closest('[data-tune-key]');
+    if (!btn) return;
+    const key = btn.dataset.tuneKey;
+    const nextVal = btn.dataset.nextVal === 'true';
+    applyTuneAction('性能调优修改', { action: 'set', key: key, value: nextVal });
+  });
+
+  tuneListEl.addEventListener('change', e => {
+    const sel = e.target.closest('#tunePowerSelect');
+    if (!sel) return;
+    if (!isLiveHttp) {
+      showTuneFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 切换电源方案。`);
+      renderTuneModal();
+      return;
+    }
+    const guid = sel.value;
+    if (!guid) return;
+    applyTuneAction('切换电源方案', { action: 'set', key: 'powerPlanGuid', value: guid });
+  });
+
+  const vramModal = document.getElementById('vramModal');
+  const vramFeedbackEl = document.getElementById('vramFeedback');
+  const vramListEl = document.getElementById('vramItemList');
+  const vramSelSummaryEl = document.getElementById('vramSelSummary');
+  const vramScanTimeEl = document.getElementById('vramScanTime');
+  const rescanVramBtn = document.getElementById('rescanVramBtn');
+  const execVramReclaimBtn = document.getElementById('execVramReclaimBtn');
+  let vramScanData = null;
+  let vramBusy = false;
+  let vramReqSeq = 0;
+  const selectedVramKeys = new Set();
+
+  function vramItemKey(it) {
+    return `${it.pid}:${it.createTime}`;
+  }
+
+  function syncTopVramCard(scanData) {
+    if (!scanData || typeof scanData.vramPct !== 'number') return;
+    if (scanData.gpuName) {
+      document.getElementById('vramLabel').textContent = `显卡显存 · ${scanData.gpuName}`;
+    }
+    const vFill = document.getElementById('vramFill');
+    if (typeof scanData.totalGb === 'number' && scanData.totalGb <= 0.25) {
+      document.getElementById('vramVal').textContent = '共享';
+      document.getElementById('vramSub').textContent = '共享系统内存 · 点击透视进程';
+      vFill.style.width = '0%';
+      vFill.style.background = 'var(--pm-bar-neutral)';
+      return;
+    }
+    const pct = Number(scanData.vramPct) || 0;
+    document.getElementById('vramVal').textContent = `${pct}%`;
+    vFill.style.width = Math.min(100, pct) + '%';
+    vFill.style.background = semanticColor(pct, th.VramWarnPct, th.VramCriticalPct);
+    if (typeof scanData.usedGb === 'number' && typeof scanData.totalGb === 'number') {
+      document.getElementById('vramSub').textContent = `${scanData.usedGb} / ${scanData.totalGb} GB`;
+    }
+  }
+
+  function showVramFeedback(kind, text) {
+    if (!text) {
+      vramFeedbackEl.className = 'modal-feedback';
+      vramFeedbackEl.textContent = '';
+      return;
+    }
+    vramFeedbackEl.className = 'modal-feedback ' + kind;
+    vramFeedbackEl.textContent = text;
+  }
+
+  function closeVramModal() {
+    vramReqSeq++;
+    vramBusy = false;
+    rescanVramBtn.textContent = '重新扫描';
+    execVramReclaimBtn.textContent = '无损重置所选进程';
+    vramModal.classList.remove('open');
+  }
+
+  function updateVramSelectionSummary() {
+    const items = (vramScanData && Array.isArray(vramScanData.items)) ? vramScanData.items : [];
+    let cnt = 0, sumMb = 0;
+    items.forEach(it => {
+      if (it.reclaimable && selectedVramKeys.has(vramItemKey(it))) {
+        cnt++;
+        sumMb += Number(it.vramMb) || 0;
+      }
+    });
+    vramSelSummaryEl.innerHTML = `已选 <strong>${cnt}</strong> 项 · 预计可释放 <strong>${sumMb.toFixed(1)} MB</strong>`;
+    execVramReclaimBtn.disabled = vramBusy || !isLiveHttp || cnt === 0;
+  }
+
+  function renderVramModal() {
+    rescanVramBtn.disabled = vramBusy;
+    if (!isLiveHttp) {
+      document.getElementById('vramModalSub').textContent = '静态预览态不轮询逐进程显存，请打开本地看板按需扫描';
+      vramScanTimeEl.textContent = '静态预览';
+      vramListEl.innerHTML = `
+        <div class="calm-empty">
+          <div class="calm-empty-title">请打开实时看板查看逐进程显存</div>
+          <div class="calm-empty-sub">按 Win + R 输入 pcmon 打开 ${liveBaseUrl()}，点击「显卡显存」卡片即可按需透视并无损重置后台渲染子进程。</div>
+        </div>`;
+      updateVramSelectionSummary();
+      return;
+    }
+
+    if (!vramScanData) {
+      vramListEl.innerHTML = '<div class="calm-empty"><div class="calm-empty-title">正在按需扫描物理驻留显存...</div></div>';
+      updateVramSelectionSummary();
+      return;
+    }
+
+    const items = Array.isArray(vramScanData.items) ? vramScanData.items : [];
+    const gpuLabel = vramScanData.gpuName ? `${vramScanData.gpuName} · ` : '';
+    document.getElementById('vramModalSub').textContent =
+      `${gpuLabel}整机显存 ${vramScanData.usedGb} / ${vramScanData.totalGb} GB (${vramScanData.vramPct}%) · 可无损重置 ${vramScanData.reclaimableCount} 项 (${Number(vramScanData.reclaimableMb || 0).toFixed(1)} MB)`;
+    vramScanTimeEl.textContent = vramScanData.scannedAt ? `扫描时间：${String(vramScanData.scannedAt).slice(5, 16)}` : '';
+
+    if (items.length === 0) {
+      vramListEl.innerHTML = `
+        <div class="calm-empty">
+          <div class="calm-empty-title">当前无高占显存进程</div>
+          <div class="calm-empty-sub">未检出物理驻留显存 ≥ 4 MB 的活跃进程。</div>
+        </div>`;
+      updateVramSelectionSummary();
+      return;
+    }
+
+    let html = items.map(it => {
+      const mbText = `${Number(it.vramMb || 0).toFixed(1)} MB`;
+      if (it.reclaimable) {
+        const key = vramItemKey(it);
+        const checked = selectedVramKeys.has(key);
+        return `
+          <div class="clean-item ${checked ? 'checked' : ''}" data-vram-key="${escapeHtml(key)}">
+            <input type="checkbox" class="clean-cb" ${checked ? 'checked' : ''} tabindex="-1" />
+            <div class="clean-main">
+              <div class="clean-row-top">
+                <span class="clean-name">${escapeHtml(it.displayName)}</span>
+                <span class="clean-tag">${escapeHtml(it.roleLabel)}</span>
+              </div>
+              <div class="clean-note">后台渲染附属子进程，无损重置后宿主自动重建、不丢页面与数据。</div>
+              <div class="vram-raw">${escapeHtml(it.name)} · PID ${it.pid}</div>
+            </div>
+            <div class="clean-right">
+              <span class="vram-mb">${mbText}</span>
+              <span class="vram-src">${escapeHtml(it.source || '')}</span>
+            </div>
+          </div>`;
+      }
+      return `
+        <div class="vram-readonly-item">
+          <div class="clean-main">
+            <div class="clean-row-top">
+              <span class="clean-name">${escapeHtml(it.displayName)}</span>
+              <span class="clean-tag opt">${escapeHtml(it.roleLabel)}</span>
+            </div>
+            <div class="vram-raw">${escapeHtml(it.name)} · PID ${it.pid}</div>
+          </div>
+          <div class="clean-right">
+            <span class="vram-mb">${mbText}</span>
+            <span class="vram-src">${escapeHtml(it.source || '')}</span>
+          </div>
+        </div>`;
+    }).join('');
+
+    html += `<div class="protect-box">
+      <div>• 仅聚合真实物理驻留显存（NVML + WDDM LocalUsage），已剔除跨进程桌面共享句柄虚高。</div>
+      <div>• 系统与远控核心、Orca 宿主、前台活动窗口及本地模型/独立主进程仅作只读展示，禁止勾选或强杀。</div>
+    </div>`;
+
+    vramListEl.innerHTML = html;
+    updateVramSelectionSummary();
+  }
+
+  async function runVramScan(silentBanner) {
+    if (!isLiveHttp) return null;
+    const reqSeq = ++vramReqSeq;
+    vramBusy = true;
+    rescanVramBtn.textContent = '扫描中...';
+    renderVramModal();
+    try {
+      const resp = await fetch('/api/vram-scan?t=' + Date.now(), { cache: 'no-store' });
+      let data = null;
+      try {
+        const text = await resp.text();
+        if (text) data = JSON.parse(text);
+      } catch (_) {}
+      if (reqSeq !== vramReqSeq) return null;
+      if (!resp.ok || !data || !data.ok) {
+        const code = (data && data.error) ? String(data.error) : ('http_' + resp.status);
+        const err = new Error(code);
+        err.status = resp.status;
+        err.code = code;
+        throw err;
+      }
+      vramScanData = data;
+      syncTopVramCard(data);
+      selectedVramKeys.clear();
+      (data.items || []).forEach(it => {
+        if (it.reclaimable) selectedVramKeys.add(vramItemKey(it));
+      });
+      if (!silentBanner) {
+        showVramFeedback('ok', `扫描完成：共检出 ${(data.items || []).length} 个显存占用进程，其中 ${data.reclaimableCount} 个可无损重置。`);
+      }
+      return data;
+    } catch (err) {
+      if (reqSeq !== vramReqSeq) return null;
+      showVramFeedback('warn', formatApiErrorMessage('显存扫描', err));
+      return null;
+    } finally {
+      if (reqSeq === vramReqSeq) {
+        vramBusy = false;
+        rescanVramBtn.textContent = '重新扫描';
+        renderVramModal();
+      }
+    }
+  }
+
+  document.getElementById('vramCard').addEventListener('click', async () => {
+    if (!isLiveHttp) {
+      showVramFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 进行显存透视与无损重置。`);
+      renderVramModal();
+      vramModal.classList.add('open');
+      return;
+    }
+    showVramFeedback('', '');
+    vramScanData = null;
+    renderVramModal();
+    vramModal.classList.add('open');
+    await runVramScan(true);
+  });
+
+  document.getElementById('vramModalClose').addEventListener('click', closeVramModal);
+  vramModal.addEventListener('click', e => {
+    if (e.target === vramModal) closeVramModal();
+  });
+
+  rescanVramBtn.addEventListener('click', () => {
+    if (!isLiveHttp) {
+      showVramFeedback('warn', `提示：当前为只读静态预览态，请按 Win + R 输入 pcmon 打开 ${liveBaseUrl()} 扫描显存。`);
+      return;
+    }
+    runVramScan(false);
+  });
+
+  vramListEl.addEventListener('click', e => {
+    const row = e.target.closest('[data-vram-key]');
+    if (!row || vramBusy) return;
+    const key = row.dataset.vramKey;
+    if (selectedVramKeys.has(key)) selectedVramKeys.delete(key);
+    else selectedVramKeys.add(key);
+    renderVramModal();
+  });
+
+  document.getElementById('vramSelRecBtn').addEventListener('click', () => {
+    selectedVramKeys.clear();
+    if (vramScanData && Array.isArray(vramScanData.items)) {
+      vramScanData.items.forEach(it => { if (it.reclaimable) selectedVramKeys.add(vramItemKey(it)); });
+    }
+    renderVramModal();
+  });
+
+  document.getElementById('vramSelNoneBtn').addEventListener('click', () => {
+    selectedVramKeys.clear();
+    renderVramModal();
+  });
+
+  execVramReclaimBtn.addEventListener('click', async () => {
+    if (!isLiveHttp || vramBusy || !vramScanData) return;
+    const targets = (vramScanData.items || [])
+      .filter(it => it.reclaimable && selectedVramKeys.has(vramItemKey(it)))
+      .map(it => ({ pid: it.pid, createTime: it.createTime }));
+    if (targets.length === 0) return;
+
+    const reqSeq = ++vramReqSeq;
+    vramBusy = true;
+    execVramReclaimBtn.textContent = '重置中...';
+    renderVramModal();
+    try {
+      const res = await callLocalApiWithTokenRetry('/api/vram-reclaim', JSON.stringify({ targets }));
+      if (res && res.scan) {
+        syncTopVramCard(res.scan);
+      }
+      if (reqSeq !== vramReqSeq) return;
+      if (res && res.scan) {
+        vramScanData = res.scan;
+        selectedVramKeys.clear();
+        (vramScanData.items || []).forEach(it => {
+          if (it.reclaimable) selectedVramKeys.add(vramItemKey(it));
+        });
+      }
+      const cnt = (res && Array.isArray(res.reclaimed)) ? res.reclaimed.length : 0;
+      const rejCnt = (res && Array.isArray(res.rejected)) ? res.rejected.length : 0;
+      const beforeMb = Number(res && res.beforeUsedMb || 0).toFixed(1);
+      const afterMb = Number(res && res.afterUsedMb || 0).toFixed(1);
+      const freedMb = Number(res && res.freedMb || 0).toFixed(1);
+      const rejHint = rejCnt > 0 ? `，另有 ${rejCnt} 项因状态变化已安全跳过` : '';
+      showVramFeedback('ok', `已无损重置 ${cnt} 个后台渲染子进程：整机显存 ${beforeMb} MB → ${afterMb} MB（净释放 ${freedMb} MB${rejHint}）。`);
+    } catch (err) {
+      if (reqSeq !== vramReqSeq) return;
+      showVramFeedback('warn', formatApiErrorMessage('显存无损重置', err));
+    } finally {
+      if (reqSeq === vramReqSeq) {
+        vramBusy = false;
+        execVramReclaimBtn.textContent = '无损重置所选进程';
+        renderVramModal();
+      }
+    }
+  });
+
+  if (isLiveHttp) {
+    ensureBootstrapToken(false).catch(() => {});
+    fetchTuneState(true);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+{
+  "Port": 18962,
+  "ShowTrayIcon": true,
+  "SampleIntervalSeconds": 300,
+  "CompileRecheckSeconds": 90,
+  "ToastEscalateMinutes": 10,
+  "CooldownMinutes": 30,
+  "DiskAlertCooldownMinutes": 1440,
+  "AiFingerprintHours": 6,
+  "ToastAppId": "PcMonitor",
+  "BotName": "",
+  "OrcaCliPath": "",
+  "WebhookUrl": "",
+  "Thresholds": {
+    "CommitWarnPct": 82.0,
+    "CommitRecoverPct": 76.0,
+    "CommitCriticalPct": 91.0,
+    "CommitSpikeGb": 6.0,
+    "CommitSpikePct": 10.0,
+    "PhysRamLowPrioPct": 80.0,
+    "PhysRamWarnPct": 90.0,
+    "PhysRamCriticalPct": 95.0,
+    "CpuBgProcEcoPct": 12.0,
+    "CpuTotalWarnPct": 88.0,
+    "CpuTotalCriticalPct": 95.0,
+    "VramWarnPct": 88.0,
+    "VramCriticalPct": 95.0,
+    "CDriveWarnGb": 35.0,
+    "CDriveCriticalGb": 12.0,
+    "CDriveWarnPct": 10.0,
+    "CDriveCriticalPct": 4.0,
+    "IdleProcessMinutes": 30,
+    "UserAwayIdleMinutes": 5
+  },
+  "ProtectedProcesses": [
+    "system", "idle", "registry", "smss", "csrss", "wininit", "services", "lsass",
+    "svchost", "fontdrvhost", "winlogon", "dwm", "explorer", "sihost", "taskhostw",
+    "searchhost", "startmenuexperiencehost", "shellexperiencehost", "ctfmon",
+    "audiodg", "spoolsv", "msmpeng", "nissrv", "securityhealthservice",
+    "orca", "code", "cursor", "windsurf", "devenv", "rider64", "jetbrains.rider.backend",
+    "idea64", "pycharm64", "webstorm64", "goland64", "clion64",
+    "windowsterminal", "openconsole", "conhost", "cmd", "powershell", "pwsh",
+    "codex", "claude", "agy", "feishu", "lark", "wechat", "weixin", "wxwork",
+    "dingtalk", "wemeetapp", "git", "ssh", "ssh-agent",
+    "docker", "com.docker.backend", "vmmem", "vmmemwsl", "wslservice", "ollama",
+    "gameviewerserver", "sunloginclient", "todesk",
+    "msbuild", "vbcscompiler", "dotnet", "cargo", "rustc", "rust-analyzer",
+    "python", "java", "go", "postgres", "mysqld", "redis-server",
+    "cl", "link", "cmake", "ninja", "esbuild", "pcmonagent"
+  ],
+  "CompilerProcesses": [
+    "msbuild", "vbcscompiler", "cargo", "rustc", "cl", "link", "ninja", "javac", "kotlinc"
+  ],
+  "BrowsersAndEditors": [
+    "msedge", "chrome", "firefox", "orca", "code", "cursor", "windsurf",
+    "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "goland64", "clion64",
+    "feishu", "lark", "wechat", "weixin", "wxwork", "dingtalk", "wemeetapp"
+  ],
+  "SafeTempSubfolders": [
+    "pip-", "npm-", "yarn-", "v8-compile-cache", "playwright", "puppeteer", "crashpad", "tw-"
+  ],
+  "CustomCleanDirs": []
+}
